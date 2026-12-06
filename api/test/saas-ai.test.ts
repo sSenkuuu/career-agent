@@ -181,7 +181,7 @@ describe('/v1/ai metering', () => {
     expect((await post('/v1/ai/evaluate', u.cookie, { jobs: [{ id: 'a', title: 'T', company: 'C', description: 'D' }], profile })).json())
       .toMatchObject({ code: 'out_of_credits', needed: 0.5, left: 0.25 });
     expect((await post('/v1/ai/tailor', u.cookie, { job: { title: 'T', company: 'C', description: 'Build' }, profile })).json())
-      .toMatchObject({ code: 'out_of_credits', needed: 3, left: 0.25 });
+      .toMatchObject({ code: 'out_of_credits', needed: 2, left: 0.25 });
     expect(modelCalls).toBe(0);
   });
 
@@ -259,7 +259,7 @@ describe('monthly credits', () => {
   // Scores every job it could have been asked about; the parser keeps only the ones in the batch.
   const scoreAll = async () =>
     JSON.stringify({ results: jobs(20).map(({ id }) => ({ id, score: 70, verdict: 'PASS', reason: 'fit', matches: [], gaps: [] })) });
-  const WEIGHTS = { evaluate: 0.5, evaluate_bulk: 2, draft: 0.5, tailor: 3, resume_import: 0.5, answer: 0.25 };
+  const WEIGHTS = { evaluate: 0.5, evaluate_bulk: 2, draft: 0.5, tailor: 2, resume_import: 0.5, answer: 0.25, chat: 1 };
 
   it('Free: 10 credits a calendar month, with the weights', async () => {
     const u = await signIn('free');
@@ -524,5 +524,58 @@ describe('career-ops additions', () => {
     nextReply = async () => JSON.stringify({ text: `Hi, I build billing APIs in TypeScript and Postgres. ${'More details about my work here. '.repeat(8)}` });
     const longRes = await post('/v1/ai/draft', u.cookie, { ...draftBody, kind: 'linkedin_note' });
     expect(longRes.json().text.length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('tailor mode=full + add_skills and billed background_match', () => {
+  it('tailor accepts mode=full and add_skills, charging 2 credits without warnings on ticked skills', async () => {
+    const u = await signIn('pro');
+    const base = {
+      name: 'Asha Rao', summary: 'Backend engineer.', skills: ['TypeScript'],
+      experience: [{ company: 'Acme', title: 'Engineer', start: '2020-01', end: 'Present', bullets: ['Built billing APIs in TypeScript.'] }],
+      education: [], sections: [],
+    };
+    let capturedPrompt = '';
+    nextReply = async (prompt) => {
+      capturedPrompt = prompt;
+      return JSON.stringify({
+        skills: ['Kafka', 'TypeScript'],
+        rewrite: { 'e1.1': 'Architected scalable billing APIs in TypeScript with Kafka.' },
+      });
+    };
+    const res = await post('/v1/ai/tailor', u.cookie, {
+      job: { title: 'Backend Engineer', company: 'Acme', description: 'TypeScript Kafka' },
+      base,
+      mode: 'full',
+      add_skills: ['Kafka'],
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(capturedPrompt).toContain('ALIGN FULLY');
+    expect(capturedPrompt).toContain('Kafka');
+    expect(body.resume.skills).toEqual(['Kafka', 'TypeScript']);
+    expect(body.warnings).toEqual([]);
+    expect(body.creditsLeft).toBe(398);
+    expect(await used(u.id)).toBe(2);
+  });
+
+  it('evaluateJobs supports featureOverride=background_match while billing evaluate_bulk credits', async () => {
+    const u = await signIn('pro');
+    const account = await accountFor(u.id);
+    const model = {
+      generateJson: async () => ({
+        text: JSON.stringify({ results: [{ id: 'j1', score: 80, reason: 'Good' }, { id: 'j2', score: 70, reason: 'Ok' }] }),
+        model: 'fake-model', tokensIn: 10, tokensOut: 10,
+      }),
+    };
+    const out = await evaluateJobs(
+      model as any, { userId: u.id, account }, profile,
+      [{ id: 'j1', title: 'T1', description: 'D1' }, { id: 'j2', title: 'T2', description: 'D2' }],
+      undefined, true, 'background_match'
+    );
+    expect(out.ok).toBe(true);
+    expect(await used(u.id)).toBe(2);
+    const rows = (await pool.query("SELECT feature, credits, credits_q FROM ai_requests WHERE user_id = $1", [u.id])).rows;
+    expect(rows).toEqual([{ feature: 'background_match', credits: 1, credits_q: 8 }]);
   });
 });

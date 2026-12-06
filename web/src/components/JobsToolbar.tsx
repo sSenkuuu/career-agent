@@ -2,14 +2,16 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
-import { Search, X, SlidersHorizontal, RefreshCw, Building2, Briefcase, Wrench } from 'lucide-react';
+import { Search, X, SlidersHorizontal, RefreshCw, Building2, Briefcase, Wrench, Sparkles } from 'lucide-react';
 import { AllFiltersDialog } from './AllFiltersDialog';
 import { LocationMenu } from './LocationMenu';
 import { appliedFilters } from '../lib/appliedFilters';
 import { countryName } from '../lib/countries';
 import { cn } from '../lib/utils';
-import { detectSearchHints, type SearchHint } from '../lib/nlquery';
+import { detectSearchHints, parseQuery, type SearchHint } from '../lib/nlquery';
 import { fitChips } from '../lib/searchBar';
+import { filtersToParams } from '../lib/searchFilters';
+import { joinQueryPills, splitQueryPills } from '../lib/jobQuery';
 import { paramsFromSaved, savedParamsFromUrl } from '../lib/savedSearch';
 import { isSearchUnavailableError } from '../lib/feedRetry';
 import { useAuth } from '../context/AuthContext';
@@ -19,7 +21,7 @@ import { LIMIT_MESSAGES } from '../lib/alerts';
 import { useToast } from './ui/toast';
 import { Button } from './ui/button';
 import { track } from '../lib/track';
-import { cleanSuggestions, exactCompany, moveActive, rememberPill, suggestionQuery, suggestUrl, SUGGEST_DEBOUNCE_MS, type PillType, type Suggestion } from '../lib/suggest';
+import { cleanSuggestions, exactCompany, moveActive, pillType, rememberPill, suggestionQuery, suggestUrl, SUGGEST_DEBOUNCE_MS, type PillType, type Suggestion } from '../lib/suggest';
 import { fetcher } from '../lib/api';
 
 const KIND = { company: [Building2, 'Company'], title: [Briefcase, 'Job title'], skill: [Wrench, 'Skill'], keyword: [Search, 'Keyword'] } as const;
@@ -104,17 +106,26 @@ export function JobsToolbar({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const effectiveBudget = Math.max(0, budget - Math.min(queryParam.length, 30));
+  const queryPills = useMemo(() => splitQueryPills(queryParam), [queryParam]);
+  const [input, setInput] = useState('');
+  const [shownQuery, setShownQuery] = useState(queryParam);
+  if (shownQuery !== queryParam) { setShownQuery(queryParam); setInput(''); }
+  const qUsed = queryPills.reduce((sum, t) => sum + t.length + 5, 0);
+  const effectiveBudget = Math.max(0, budget - qUsed - Math.min(input.length, 20));
   const { shown, hidden } = fitChips(chips, effectiveBudget);
   const removeChip = (f: (typeof chips)[number]) => {
     const next = f.without(searchParams);
     next.delete('job');
     setSearchParams(next, { replace: true });
   };
-  // The box always shows the search in the URL as typed (words stay words); it follows the URL when that changes (a link, back, a chip).
-  const [input, setInput] = useState(queryParam);
-  const [shownQuery, setShownQuery] = useState(queryParam);
-  if (shownQuery !== queryParam) { setShownQuery(queryParam); setInput(queryParam); }
+  const removeQueryPill = (index: number) => {
+    const remaining = queryPills.filter((_, i) => i !== index);
+    const next = new URLSearchParams(searchParams);
+    const joined = joinQueryPills(remaining);
+    if (joined) next.set('q', joined); else next.delete('q');
+    next.delete('job');
+    setSearchParams(next, { replace: true });
+  };
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Type-ahead: names from /v1/jobs/suggest, fetched after a pause in typing; a failure just shows no list.
@@ -133,20 +144,29 @@ export function JobsToolbar({
   const suggestDown = open && Boolean(suggestError) && input.trim().length >= 2;
   const activeId = listOpen && active >= 0 && active < options.length ? `${listId}-${active}` : undefined;
 
-  /** Enter: the box's text is sent to the API as `q`, exactly as typed. Free text is never split into filters or chips. */
+  /** Enter: appends newly typed keywords as `q` pills (or applies an exact company filter) and clears the text input. */
   const commit = (text = input) => {
     const raw = text.trim();
+    if (!raw) { inputRef.current?.blur(); return; }
     const company = exactCompany(raw, options);
     const next = new URLSearchParams(searchParams);
     if (company) {
       // Enter on a company's exact name filters by that employer instead of adding a keyword.
       next.set('company', company);
-      setInput(queryParam);
     } else {
-      if (raw) next.set('q', raw); else next.delete('q');
-      setInput(raw);
-      track('search', { has_query: Boolean(raw) });
+      const existingLower = new Set(queryPills.map((p) => p.toLowerCase()));
+      const merged = [...queryPills];
+      for (const pill of splitQueryPills(raw)) {
+        if (!existingLower.has(pill.toLowerCase())) {
+          existingLower.add(pill.toLowerCase());
+          merged.push(pill);
+        }
+      }
+      const combined = joinQueryPills(merged);
+      if (combined) next.set('q', combined); else next.delete('q');
+      track('search', { has_query: Boolean(combined) });
     }
+    setInput('');
     next.delete('job');
     setSearchParams(next, { replace: true });
     inputRef.current?.blur();
@@ -166,7 +186,7 @@ export function JobsToolbar({
       const next = new URLSearchParams(searchParams);
       next.set('company', o.text);
       next.delete('job');
-      setInput(queryParam);
+      setInput('');
       setSearchParams(next, { replace: true });
       inputRef.current?.blur();
       return;
@@ -193,6 +213,9 @@ export function JobsToolbar({
       setOpen(false);
       commit();
       inputRef.current?.blur();
+    } else if (e.key === 'Backspace' && !input && queryPills.length > 0) {
+      e.preventDefault();
+      removeQueryPill(queryPills.length - 1);
     }
   };
 
@@ -219,20 +242,37 @@ export function JobsToolbar({
   // "Search as filters": a free AI call that turns a sentence into filters. Offered only for sentence-like text and while the owner has it on.
   const { data: features } = useSWR('features', getFeatures, { revalidateOnFocus: false, shouldRetryOnError: false });
   const [parsing, setParsing] = useState(false);
-  const sentence = (input.trim() || queryParam).trim();
+  const sentence = (input.trim() && queryParam ? `${queryParam} ${input.trim()}` : input.trim() || queryParam).trim();
   const canParse = features?.nl_search === true && sentence.split(/\s+/).length >= 3 && sentence.length <= 300;
+  const applyParsed = (params: Record<string, string>, qText: string, ai: boolean) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(params)) next.set(k, v);
+    const cleanQ = qText.trim();
+    if (cleanQ) next.set('q', cleanQ); else next.delete('q');
+    next.delete('job');
+    setInput('');
+    track('search', { has_query: Boolean(cleanQ), ...(ai ? { ai: true } : {}) });
+    setSearchParams(next, { replace: true });
+  };
   const searchAsFilters = async () => {
+    const local = parseQuery(sentence);
+    const localParams = filtersToParams(local.filters);
+    const hasLocal = Object.keys(localParams).length > 0;
+    const leftoverTokens = local.text.trim().split(/\s+/).filter(Boolean);
+    if (hasLocal && leftoverTokens.length <= 2) {
+      applyParsed(localParams, local.text, false);
+      return;
+    }
     setParsing(true);
     try {
       const r = await parseSearchQuery(sentence);
-      const next = new URLSearchParams(searchParams);
-      for (const [k, v] of Object.entries(r.params)) next.set(k, v);
-      if (r.q) next.set('q', r.q); else next.delete('q');
-      next.delete('job');
-      track('search', { has_query: Boolean(r.q), ai: true });
-      setSearchParams(next, { replace: true });
+      applyParsed(r.params, r.q, true);
     } catch (e) {
-      toast(e instanceof ApiError && e.status === 429 ? 'Too many searches just now. Try the suggestions, or wait a few minutes.' : 'Could not read that as filters. Try the suggestions instead.', 'error');
+      if (hasLocal) {
+        applyParsed(localParams, local.text, false);
+      } else {
+        toast(e instanceof ApiError && e.status === 429 ? 'Too many searches just now. Try the suggestions, or wait a few minutes.' : 'Could not read that as filters. Try the suggestions instead.', 'error');
+      }
     } finally {
       setParsing(false);
     }
@@ -300,6 +340,15 @@ export function JobsToolbar({
         )}
       >
         <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        {queryPills.map((term, i) => (
+          <span key={`q-${i}-${term}`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-muted pl-2 pr-0.5 text-xs font-medium text-foreground">
+            <KindIcon type={pillType(term)} />
+            <span className="max-w-[9rem] truncate">{term}</span>
+            <button type="button" onClick={(e) => { e.stopPropagation(); removeQueryPill(i); }} aria-label={`Remove ${term}`} className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground cursor-pointer">
+              <X className="size-3" aria-hidden="true" />
+            </button>
+          </span>
+        ))}
         {shown.map((f) => (
           <span key={f.id + f.label} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-muted pl-2 pr-0.5 text-xs font-medium text-foreground">
             {f.id === 'company' && <KindIcon type="company" />}
@@ -417,10 +466,11 @@ export function JobsToolbar({
       {!isSearchUnavailable && canParse && (
         <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
           <button type="button" onClick={searchAsFilters} disabled={parsing}
-            className="inline-flex h-6 max-sm:h-10 items-center rounded-full border border-border-strong bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer transition-colors disabled:opacity-60">
+            className="inline-flex h-6 max-sm:h-10 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary-text hover:bg-primary/15 cursor-pointer transition-colors disabled:opacity-60">
+            <Sparkles className="size-3 shrink-0" aria-hidden="true" />
             {parsing ? 'Reading…' : 'Search as filters'}
           </button>
-          <span>Free. Turns your sentence into filters you can remove.</span>
+          <span>Converts your search into removable filters.</span>
         </div>
       )}
 

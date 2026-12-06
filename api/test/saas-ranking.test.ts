@@ -140,7 +140,7 @@ describe.runIf(HAS_VECTOR)('POST /v1/cron/embed', () => {
 
   it('embeds profiles and active jobs in batches of 100, once, and again only when a job changes', async () => {
     const u = await signIn();
-    await putProfile(u.cookie, { target_roles: ['Rust Engineer'], skills: ['Rust'] });
+    await putProfile(u.cookie, { target_roles: ['Rust Engineer'], skills: ['Rust'], auto_evaluate_enabled: true });
     for (let i = 0; i < 150; i++) await seedJob({ title: `Engineer ${i}`, raw_description: `Job ${i}`, content_hash: sha(`Job ${i}`) });
     await seedJob({ title: 'Closed', status: 'expired' });
     const noJd = await seedJob({ title: 'Kotlin Developer' });
@@ -263,7 +263,7 @@ describe.runIf(HAS_VECTOR)('stage 1 with pgvector', () => {
 
   it('falls back to keywords when the profile changed since its embedding', async () => {
     const u = await signIn();
-    await putProfile(u.cookie, { target_roles: ['Rust Engineer'] });
+    await putProfile(u.cookie, { target_roles: ['Rust Engineer'], auto_evaluate_enabled: true });
     await seedJob({ title: 'Rust Engineer' });
     await seedJob({ title: 'Python Engineer' });
     await cron('embed');
@@ -280,7 +280,7 @@ describe.runIf(HAS_VECTOR)('stage 1 with pgvector', () => {
 describe.runIf(HAS_VECTOR)('stage 2', () => {
   it('scores only the MATCH_STAGE2_N most similar unscored jobs per run', async () => {
     const u = await signIn();
-    await putProfile(u.cookie, { target_roles: ['Rust Engineer'], skills: ['Rust'] });
+    await putProfile(u.cookie, { target_roles: ['Rust Engineer'], skills: ['Rust'], auto_evaluate_enabled: true });
     const rust = await seedJob({ title: 'Rust Engineer' });
     const rustPy = await seedJob({ title: 'Rust Python Engineer' });
     const rustPySales = await seedJob({ title: 'Rust Python Sales Engineer' });
@@ -298,7 +298,7 @@ describe.runIf(HAS_VECTOR)('stage 2', () => {
 
   it('MATCH_STAGE1_K bounds what stage 2 can see', async () => {
     const u = await signIn();
-    await putProfile(u.cookie, { target_roles: ['Rust Engineer'] });
+    await putProfile(u.cookie, { target_roles: ['Rust Engineer'], auto_evaluate_enabled: true });
     for (let i = 0; i < 5; i++) await seedJob({ title: `Rust Engineer ${i}` });
     await cron('embed');
     process.env.MATCH_STAGE1_K = '3';
@@ -311,7 +311,7 @@ describe.runIf(HAS_VECTOR)('stage 2', () => {
 describe('fallback', () => {
   it('without pgvector the embed cron does nothing; without embeddings stage 1 is the keyword path', async () => {
     const u = await signIn();
-    await putProfile(u.cookie, { target_roles: ['engineer'], skills: ['Kotlin'], total_yoe: 1 });
+    await putProfile(u.cookie, { target_roles: ['engineer'], skills: ['Kotlin'], total_yoe: 1, auto_evaluate_enabled: true });
     const plain = await seedJob({ title: 'Software Engineer' });
     const kotlin = await seedJob({ title: 'Android Engineer', raw_description: 'Kotlin, Kotlin and more Kotlin.' });
     await seedJob({ title: 'Designer' });
@@ -336,7 +336,7 @@ describe('fallback', () => {
 
   it('a profile without target roles still finds jobs by its skills; one with neither has no keyword candidates', async () => {
     const u = await signIn();
-    await putProfile(u.cookie, { skills: ['Kotlin'] });
+    await putProfile(u.cookie, { skills: ['Kotlin'], auto_evaluate_enabled: true });
     const k = await seedJob({ title: 'Kotlin Engineer' });
     expect((await candidates(u.cookie)).candidates.map((c) => c.job.id)).toEqual([k]);
     expect((await cron('match')).json()).toEqual({ users: 1, scored: 1, skipped: 0 });

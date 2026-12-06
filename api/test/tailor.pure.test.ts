@@ -443,3 +443,49 @@ describe('LaTeX splicing and auto-repair', () => {
     }
   });
 });
+
+describe('applyPlan: full alignment mode, addSkills and profileText', () => {
+  it('full mode allows fuller bullet rewrites and up to 25 surfaced skills while still rejecting invented facts', () => {
+    const manySkills = Array.from({ length: 12 }, (_, i) => `Tool${i + 1}`);
+    const fullBase = normalizeResume({
+      name: 'Asha Rao',
+      summary: 'Backend engineer.',
+      skills: ['TypeScript'],
+      experience: [{
+        company: 'Acme', title: 'Engineer', start: '2020-01', end: 'Present',
+        bullets: [`Built APIs with ${manySkills.join(', ')} for billing.`],
+      }],
+    });
+    const fullOutline = outlineOf(fullBase);
+    const fullCtx = { source: resumeText(fullBase), jd: 'Payments engineer\n' + manySkills.join(', ') };
+    const applied = applyPlan(fullOutline, {
+      skills: [...manySkills, 'TypeScript'],
+      rewrite: {
+        'e1.1': 'Architected and scaled production billing APIs using ' + manySkills.join(', ') + ' with reliable backend engineering practices.',
+      },
+    }, fullCtx, { mode: 'full' });
+    expect(applied.rejected).toEqual([]);
+    expect(applied.skills).toEqual([...manySkills, 'TypeScript']);
+    expect(applied.edits.some((e) => e.kind === 'rewrite')).toBe(true);
+
+    // Still rejects hallucinated bloat or invented tools
+    const bad = applyPlan(fullOutline, {
+      rewrite: { 'e1.1': 'Built APIs with ' + manySkills.join(', ') + ' on Terraform and Kubernetes.' },
+    }, fullCtx, { mode: 'full' });
+    expect(bad.edits).toEqual([]);
+    expect(bad.rejected.join('\n')).toMatch(/terraform/);
+  });
+
+  it('addSkills accepts user-checked skills even when absent from base resume, and profileText grounds profile skills', () => {
+    const applied = applyPlan(outline, {
+      skills: ['Kubernetes', 'Go', 'TypeScript'],
+      rewrite: { 'e1.1': 'Built billing APIs in TypeScript, Postgres, and GraphQL.' },
+    }, ctx, {
+      addSkills: ['Kubernetes', 'Go'],
+      profileText: 'Additional profile skills: GraphQL',
+    });
+    expect(applied.rejected).toEqual([]);
+    expect(applied.skills).toEqual(['Kubernetes', 'Go', 'TypeScript', 'Postgres', 'Docker']);
+    expect(applied.edits.some((e) => e.kind === 'rewrite')).toBe(true);
+  });
+});

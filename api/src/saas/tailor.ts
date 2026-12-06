@@ -29,8 +29,15 @@ export interface Unit { id: string; text: string; fixed?: boolean }
 export interface Group { id: string; label: string; units: Unit[] }
 export interface Outline { summary: string; summaryFixed?: boolean; skills: string[]; groups: Group[] }
 export interface Edit { kind: 'summary' | 'skills' | 'order' | 'rewrite' | 'add' | 'remove'; where: string; before: string; after: string }
-/** Chat mode: `userFacts` is what the user typed in the chat (never the assistant's turns), counted as their own facts. */
-export interface ChatOptions { chat: true; userFacts: string }
+/** Options for applyPlan: chat mode (`userFacts` from user messages), tailor `mode`, user-ticked `addSkills`, and `profileText`. */
+export interface ApplyOptions {
+  chat?: boolean;
+  userFacts?: string;
+  mode?: 'polish' | 'full';
+  addSkills?: string[];
+  profileText?: string;
+}
+export type ChatOptions = ApplyOptions;
 /** What the user typed in the chat: their facts for the grounding check. The assistant's turns are never facts. */
 export const userFacts = (messages: { role: string; content: string }[]) =>
   messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n');
@@ -203,10 +210,18 @@ export function factCheck(edits: Edit[], ctx: { source: string; jd: string }): F
  * Checks the model's plan against the outline and applies what passes. `source` is everything the candidate's
  * resume and profile say; `jd` is the posting. The outline is not modified.
  */
-export function applyPlan(outline: Outline, plan: unknown, ctx: { source: string; jd: string }, opts?: ChatOptions): Applied {
+export function applyPlan(outline: Outline, plan: unknown, ctx: { source: string; jd: string }, opts?: ApplyOptions): Applied {
   const p = asRecord(plan);
   const chat = !!opts?.chat;
-  if (chat) ctx = { ...ctx, source: `${ctx.source}\n${opts!.userFacts}` };
+  const full = opts?.mode === 'full';
+  const explicitAddSkills = (opts?.addSkills ?? []).map((s) => clean(s, 80)).filter(Boolean).slice(0, 12);
+  const effectiveSource = [
+    ctx.source,
+    opts?.profileText ?? '',
+    chat ? (opts?.userFacts ?? '') : '',
+    !chat && explicitAddSkills.length ? explicitAddSkills.join('\n') : '',
+  ].filter(Boolean).join('\n');
+  ctx = { ...ctx, source: effectiveSource };
   const checks = checksFor(ctx);
   const edits: Edit[] = [];
   const rejected: string[] = [];
@@ -215,7 +230,12 @@ export function applyPlan(outline: Outline, plan: unknown, ctx: { source: string
   let summary = outline.summary;
   const proposed = clean(p.summary, MAX_SUMMARY + 200);
   if (proposed && proposed !== summary && !outline.summaryFixed) {
-    const tooLong = proposed.length > Math.max(MAX_SUMMARY, Math.round(summary.length * 1.5));
+    const maxSummaryLen = chat
+      ? Math.max(MAX_SUMMARY + 200, Math.round(summary.length * 2.5))
+      : full
+        ? Math.max(MAX_SUMMARY + 200, Math.round(summary.length * 1.8))
+        : Math.max(MAX_SUMMARY, Math.round(summary.length * 1.5));
+    const tooLong = proposed.length > maxSummaryLen;
     const why = tooLong ? 'is much longer than yours' : rewriteProblem(summary, proposed, checks, false);
     if (why) rejected.push(`Summary kept as written: the suggestion ${why}.`);
     else {
@@ -224,9 +244,11 @@ export function applyPlan(outline: Outline, plan: unknown, ctx: { source: string
     }
   }
 
-  // Skills: base spellings, then skills the base shows elsewhere; every base skill stays.
+  // Skills: base spellings, user-selected add_skills, then skills the base/profile shows elsewhere; every base skill stays.
   let skills = outline.skills;
-  if (Array.isArray(p.skills) && outline.skills.length) {
+  const maxSurfaced = full || explicitAddSkills.length ? 25 : MAX_SURFACED_SKILLS;
+  const explicitByKey = new Map(explicitAddSkills.map((s) => [phrase(s), s]));
+  if (Array.isArray(p.skills) && (outline.skills.length || (!chat && explicitAddSkills.length))) {
     const byKey = new Map(outline.skills.map((s) => [phrase(s), s]));
     // Chat reads a sentence's last word too ("add Kubernetes."); tailoring keeps its stricter phrase (ponytail: same quirk there, a skill ending a bullet is not surfaced).
     const sourcePhrase = chat ? ` ${checks.text} ` : phrase(ctx.source);
@@ -235,16 +257,25 @@ export function applyPlan(outline: Outline, plan: unknown, ctx: { source: string
     for (const raw of p.skills) {
       const s = clean(raw, 80);
       if (!s) continue;
-      const base = byKey.get(phrase(s));
+      const key = phrase(s);
+      const base = byKey.get(key);
+      const explicit = explicitByKey.get(key);
       if (base) picked.push(base);
-      else if (sourcePhrase.includes(phrase(s)) && surfaced < MAX_SURFACED_SKILLS) {
+      else if (explicit) picked.push(explicit);
+      else if (sourcePhrase.includes(key) && surfaced < maxSurfaced) {
         picked.push(s);
         surfaced++;
       } else rejected.push(`Skill not added: ${s} (your resume does not mention it).`);
     }
     // Chat: the list as it should read; one with no usable skill ("skills": [""]) changes nothing.
-    const next = [...new Set(chat ? picked : [...picked, ...outline.skills])];
+    const next = [...new Set(chat ? picked : [...picked, ...explicitAddSkills, ...outline.skills])];
     if (next.length && next.join('|') !== skills.join('|')) {
+      edits.push({ kind: 'skills', where: 'Skills', before: skills.join(', '), after: next.join(', ') });
+      skills = next;
+    }
+  } else if (!chat && explicitAddSkills.length && outline.skills.length) {
+    const next = [...new Set([...outline.skills, ...explicitAddSkills])];
+    if (next.join('|') !== skills.join('|')) {
       edits.push({ kind: 'skills', where: 'Skills', before: skills.join(', '), after: next.join(', ') });
       skills = next;
     }
@@ -284,10 +315,18 @@ export function applyPlan(outline: Outline, plan: unknown, ctx: { source: string
     const units = [...kept.map((u) => {
       const text = clean(rewrite[u.id], 1000);
       if (!text || text === u.text) return u;
-      const tooLong = text.length > u.text.length * 1.5 + 40;
-      const tooShort = text.length < u.text.length * 0.6;
+      const tooLong = chat
+        ? text.length > Math.max(u.text.length * 2.5 + 120, 420)
+        : full
+          ? text.length > u.text.length * 1.8 + 80
+          : text.length > u.text.length * 1.5 + 40;
+      const tooShort = chat
+        ? text.length < Math.min(u.text.length * 0.25, 20)
+        : full
+          ? text.length < u.text.length * 0.45
+          : text.length < u.text.length * 0.6;
       const why = u.fixed ? 'has formatting that is kept as is'
-        : tooLong ? 'is much longer' : tooShort ? 'is much shorter' : rewriteProblem(u.text, text, checks);
+        : tooLong ? 'is much longer' : tooShort ? 'is much shorter' : rewriteProblem(u.text, text, checks, !chat, false);
       if (why) {
         rejected.push(`${g.label}: kept "${u.text.slice(0, 80)}${u.text.length > 80 ? '…' : ''}" as written: the rewrite ${why}.`);
         return u;

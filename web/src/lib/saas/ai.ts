@@ -78,7 +78,7 @@ export const draftWithAi = (input: { kind: AiDraftKind; job: { title: string; co
 
 /**
  * A tailored copy of a base resume: a stored one (`resumeId`), the user's LaTeX (`tex`), a structured `base`, or the
- * profile. The profile goes along as extra facts the grounding check accepts. 3 credits, chat edits on the draft included.
+ * profile. The profile goes along as extra facts the grounding check accepts. 2 credits; chat edits cost 1 credit per edit.
  */
 export const tailorResume = (input: { job: { title: string; company: string; description: string }; job_id?: string; profile: CandidateProfile; resumeId?: string; base?: TailoredResume; tex?: string } & DraftOptions, onStage?: (message: string) => void) => {
   const { resumeId, profile, ...rest } = input;
@@ -86,12 +86,17 @@ export const tailorResume = (input: { job: { title: string; company: string; des
 };
 
 /**
- * One chat turn on a tailored draft. Free, so nothing is metered; the caps (429 ai_limit, 503 ai_paused) still read as
- * AiGateError. 403 draft_token_invalid and 429 chat_limit stay ApiError: the page offers to tailor again.
+ * One chat turn on a tailored draft (1 credit per edit). Updates remaining credits on success; the caps (402 out_of_credits,
+ * 429 ai_limit, 503 ai_paused) read as AiGateError. 403 draft_token_invalid and 429 chat_limit stay ApiError: the page offers to tailor again.
  */
 export async function resumeChat(input: Omit<ResumeChatInput, 'profile'> & { profile?: CandidateProfile }, onStage?: (message: string) => void) {
   try {
-    return await saas().resumeChat({ ...input, profile: input.profile && forPrompt(input.profile) }, onStage);
+    const out = await saas().resumeChat({ ...input, profile: input.profile && forPrompt(input.profile) }, onStage);
+    if (typeof out.creditsLeft === 'number') {
+      setCreditsLeft(out.creditsLeft, 'draft');
+      void mutate('v1/ai/usage');
+    }
+    return out;
   } catch (e) {
     throw e instanceof ApiError && (e.code === 'draft_token_invalid' || e.code === 'chat_limit') ? e : gateError(e, 'draft');
   }

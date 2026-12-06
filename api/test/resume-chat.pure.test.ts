@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 // credits.ts and resume.ts pull in the database and the rate limiter: mock them (no database or Redis in this file).
-const mockPool = { query: vi.fn(), on: vi.fn(), connect: vi.fn(), end: vi.fn() };
+const mockClient = { query: vi.fn(async () => ({ rows: [{ quarters: 0 }] })), release: vi.fn() };
+const mockPool = { query: vi.fn(), on: vi.fn(), connect: vi.fn(async () => mockClient), end: vi.fn() };
 vi.mock('../src/db', () => ({ pool: mockPool, readPool: mockPool, bgPool: mockPool }));
 vi.mock('../src/redis', () => ({ redis: { on: vi.fn(), status: 'ready' }, checkRateLimit: vi.fn(async () => true), incrementCounter: vi.fn() }));
 
@@ -121,15 +122,33 @@ describe('applyPlan in chat', () => {
     const added = applyPlan(parsed.outline, { add: { g1: [fact] } }, { source: tex, jd: '' }, facts);
     expect(applyLatex(tex, parsed, added)).toBe(tex.replace('Mentored two interns.', `Mentored two interns.\n  \\item ${fact}`));
   });
+
+  it('allows condensing, expanding, number updates stated by user, and facts from profileText in chat', () => {
+    const a = applyPlan(outline, {
+      rewrite: {
+        'e1.1': 'Built billing APIs.',
+        'e1.2': 'Cut p95 latency 45% across distributed billing microservices using Redis and GraphQL.',
+      },
+    }, ctx, {
+      chat: true,
+      userFacts: 'Update e1.2 to say 45% and shorten e1.1.',
+      profileText: 'Architected GraphQL services and distributed caching.',
+    });
+    expect(a.rejected).toEqual([]);
+    expect(a.edits).toHaveLength(2);
+    expect(withPlan(base, a).experience[0].bullets[0]).toBe('Built billing APIs.');
+    expect(withPlan(base, a).experience[0].bullets[1]).toContain('45%');
+  });
 });
 
 describe('credits', () => {
-  it('a tailored resume costs 3 credits; chat turns have no credit kind', () => {
+  it('a tailored resume costs 2 credits; chat turns cost 1 credit', () => {
     delete process.env.AI_CREDIT_WEIGHTS;
-    expect(creditWeights().tailor).toBe(3);
-    expect(quarters(KIND_OF.ai_tailor, 1)).toBe(12);
-    expect(KIND_OF.resume_chat).toBeUndefined();
-    expect(quarters(KIND_OF.resume_chat, 0)).toBe(0);
+    expect(creditWeights().tailor).toBe(2);
+    expect(quarters(KIND_OF.ai_tailor, 1)).toBe(8);
+    expect(creditWeights().chat).toBe(1);
+    expect(KIND_OF.resume_chat).toBe('chat');
+    expect(quarters(KIND_OF.resume_chat, 1)).toBe(4);
   });
 });
 
@@ -147,8 +166,9 @@ describe('POST /v1/ai/resume-chat (mocked session, credits, caps and Redis)', as
   });
   vi.spyOn(session, 'requireUserOrExtension').mockImplementation(async () => ({ id: 'user-1', email: 'a@example.com' }));
   vi.spyOn(credits, 'accountFor').mockImplementation(async () => ({ plan: 'free', included: 10, periodStart: new Date(), resetsAt: new Date().toISOString() }));
-  vi.spyOn(credits, 'leftQuarters').mockImplementation(async () => 40);
+  const leftQ = vi.spyOn(credits, 'leftQuarters').mockImplementation(async () => 40);
   const reserve = vi.spyOn(credits, 'reserve');
+  const refund = vi.spyOn(credits, 'refund').mockResolvedValue();
   vi.spyOn(caps, 'blockedByCaps').mockImplementation(async () => false);
   mockPool.query.mockImplementation(async () => ({ rows: [] }));
 
@@ -164,18 +184,32 @@ describe('POST /v1/ai/resume-chat (mocked session, credits, caps and Redis)', as
   const token = signDraftToken('user-1', draftJobKey(undefined, job.description));
   const send = (body: object) => app.inject({ method: 'POST', url: '/v1/ai/resume-chat', payload: { draft_token: token, job, resume, ...body } });
 
-  it('applies the asked edits, unbilled, and counts the turn', async () => {
+  it('applies the asked edits, bills 1 credit, includes profile context, and counts the turn', async () => {
+    reserve.mockClear();
     answer = JSON.stringify({ reply: 'Removed the mentoring bullet and added the migration.', remove: ['e1.2'], add: { e1: ['Led the Kubernetes migration.'] } });
-    const res = await send({ messages: [{ role: 'user', content: 'Drop the mentoring bullet, add that I led the Kubernetes migration.' }] });
+    const res = await send({
+      profile: { headline: 'Platform Engineer', skills: ['Kubernetes', 'Go'] },
+      messages: [{ role: 'user', content: 'Drop the mentoring bullet, add that I led the Kubernetes migration.' }],
+    });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.resume.experience[0].bullets).toEqual(['Built billing APIs in TypeScript.', 'Led the Kubernetes migration.']);
-    expect(body).toMatchObject({ reply: expect.stringContaining('Removed'), rejected: [], warnings: [], turns_left: CHAT_TURNS - 1 });
+    expect(body).toMatchObject({ reply: expect.stringContaining('Removed'), rejected: [], warnings: [], turns_left: CHAT_TURNS - 1, credits: 1, creditsLeft: 10 });
     expect(body.edits.map((e: { kind: string }) => e.kind)).toEqual(['add', 'remove']);
     expect(body.changes).toHaveLength(2);
-    expect(reserve).not.toHaveBeenCalled();
-    expect(mockPool.query.mock.calls.some(([sql, args]) => /INSERT INTO ai_requests/.test(sql) && args[2] === 'resume_chat' && args[4] === 0)).toBe(true);
+    expect(reserve).toHaveBeenLastCalledWith('user-1', 4, expect.anything());
+    expect(mockPool.query.mock.calls.some(([sql, args]) => /INSERT INTO ai_requests/.test(sql) && args[2] === 'resume_chat' && args[4] === 1)).toBe(true);
     expect(prompt).toContain('"e1.2":"Mentored two interns."');
+    expect(prompt).toContain('Platform Engineer');
+  });
+
+  it('returns 402 out_of_credits when credits are exhausted, without consuming a turn', async () => {
+    leftQ.mockResolvedValueOnce(2); // 0.5 credits < 1 credit needed
+    const prevTurns = turns;
+    const res = await send({ messages: [{ role: 'user', content: 'shorter summary' }] });
+    expect(res.statusCode).toBe(402);
+    expect(res.json()).toMatchObject({ code: 'out_of_credits', needed: 1, left: 0.5 });
+    expect(turns).toBe(prevTurns);
   });
 
   it('streams progress lines then the result with Accept: application/x-ndjson, and hides a reply naming the model', async () => {
@@ -209,21 +243,23 @@ describe('POST /v1/ai/resume-chat (mocked session, credits, caps and Redis)', as
     expect(res.json()).toEqual({ code: 'chat_limit', error: 'This draft has used its 50 AI edits. Tailor again for a fresh draft.' });
   });
 
-  it('tailor hands out a token for this user and job, and reserves 3 credits', async () => {
-    reserve.mockImplementationOnce(async () => ({ monthlyQ: 12, bonus: [] }));
+  it('tailor hands out a token for this user and job, and reserves 2 credits', async () => {
+    reserve.mockImplementationOnce(async () => ({ monthlyQ: 8, bonus: [] }));
     answer = '{}';
     const res = await app.inject({ method: 'POST', url: '/v1/ai/tailor', payload: { job_id: JOB, job, base: resume } });
     expect(res.statusCode).toBe(200);
     expect(res.json().chat_turns).toBe(CHAT_TURNS);
     expect(verifyDraftToken(res.json().draft_token, 'user-1', JOB)).not.toBeNull();
-    expect(reserve).toHaveBeenLastCalledWith('user-1', 12, expect.anything());
+    expect(reserve).toHaveBeenLastCalledWith('user-1', 8, expect.anything());
   });
 
-  it('a failed model call gives the turn back', async () => {
+  it('a failed model call gives the turn and credit back', async () => {
     turns = 3;
+    refund.mockClear();
     answer = 'not json at all';
     expect((await send({ messages: [{ role: 'user', content: 'shorter summary' }] })).statusCode).toBe(502);
     expect(turns).toBe(3);
+    expect(refund).toHaveBeenCalledWith('user-1', 4, expect.anything(), expect.anything());
   });
 });
 
@@ -246,20 +282,24 @@ describe('chat model order', () => {
     expect(deadlineMs('chat')).toBe(50_000);
     expect(deadlineMs('tailor')).toBe(85_000);
   });
-  it('runs chat on Gemma only unless GEMINI_MODELS_CHAT is set', async () => {
-    const { geminiModels } = await import('../src/saas/gemini-pool');
-    const prev = { m: process.env.GEMINI_MODELS, c: process.env.GEMINI_MODELS_CHAT, a: process.env.GEMINI_MODELS_ANSWER };
-    process.env.GEMINI_MODELS = 'gemma-4-26b-a4b-it,gemini-3.5-flash-lite,gemini-3.1-flash-lite';
+  it('runs chat on GEMINI_MODELS (no Gemma lock) unless GEMINI_MODELS_CHAT is set, and parse falls back to gemma-4-26b-a4b-it', async () => {
+    const { geminiModels, attemptTimeoutMs } = await import('../src/saas/gemini-pool');
+    const prev = { m: process.env.GEMINI_MODELS, c: process.env.GEMINI_MODELS_CHAT, a: process.env.GEMINI_MODELS_ANSWER, p: process.env.GEMINI_MODELS_PARSE };
+    process.env.GEMINI_MODELS = 'gemini-3.5-flash-lite,gemini-3.1-flash-lite';
     process.env.GEMINI_MODELS_ANSWER = 'gemma-4-26b-a4b-it,gemma-4-31b-it';
     delete process.env.GEMINI_MODELS_CHAT;
-    expect(geminiModels('default', 'chat')).toEqual(['gemma-4-26b-a4b-it', 'gemma-4-31b-it']);
-    expect(geminiModels('default', 'tailor')).toEqual(['gemma-4-26b-a4b-it', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    delete process.env.GEMINI_MODELS_PARSE;
+    expect(geminiModels('default', 'chat')).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    expect(geminiModels('default', 'tailor')).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    expect(geminiModels('default', 'parse')).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemma-4-26b-a4b-it']);
+    expect(attemptTimeoutMs('parse')).toBe(15_000);
     process.env.GEMINI_MODELS_CHAT = 'gemma-4-31b-it';
     expect(geminiModels('default', 'chat')).toEqual(['gemma-4-31b-it']);
-    process.env.GEMINI_MODELS = prev.m; process.env.GEMINI_MODELS_CHAT = prev.c; process.env.GEMINI_MODELS_ANSWER = prev.a;
+    process.env.GEMINI_MODELS = prev.m; process.env.GEMINI_MODELS_CHAT = prev.c; process.env.GEMINI_MODELS_ANSWER = prev.a; process.env.GEMINI_MODELS_PARSE = prev.p;
     if (prev.a === undefined) delete process.env.GEMINI_MODELS_ANSWER;
     if (prev.m === undefined) delete process.env.GEMINI_MODELS;
     if (prev.c === undefined) delete process.env.GEMINI_MODELS_CHAT;
+    if (prev.p === undefined) delete process.env.GEMINI_MODELS_PARSE;
   });
 });
 
@@ -384,7 +424,7 @@ describe('LaTeX auto-repair in tailor and resume-chat', () => {
 
       // 3. POST /v1/ai/tailor automatically repairs broken tailored TeX output.
       const credits = await import('../src/saas/credits');
-      vi.spyOn(credits, 'reserve').mockResolvedValueOnce({ monthlyQ: 12, bonus: [] });
+      vi.spyOn(credits, 'reserve').mockResolvedValueOnce({ monthlyQ: 8, bonus: [] });
       const tailorRes = await app.inject({
         method: 'POST',
         url: '/v1/ai/tailor',

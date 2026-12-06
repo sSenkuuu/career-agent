@@ -7,10 +7,14 @@ All notable changes to CareerAgent's server stack (api, web app, crawler). The C
 ### Added
 - extension 1.8.0: ask for a referral from a job page (find people at the company, write a connection note or message, fill LinkedIn's box, record the ask with a follow-up), with a tone choice and a link to the web Drafts page for more options. It warns when the profile is empty instead of writing from nothing.
 - web: the job's link reads "Find people at {company} and ask for a referral".
+- web / api: Settings options for match alert frequency (`instant`, `6h`, `daily`, `off`) and opt-in daily Auto AI-review (`20`/`40`/`60`/`100`), "Clear all" in the notifications panel (`DELETE /v1/notifications`), automatic top banner visibility for unread admin broadcasts, `skills` filter pills on For you, and "Evaluate top" (`20`/`40`/`60`/`100`) batch AI review.
+- extension: Chrome Web Store `submit_to_store` workflow dispatch step in `release.yml`.
 
 ### Changed
 - extension 1.8.1: lower the LinkedIn connection note limit from 300 to 200 characters (draft prompts target 180 and cap cleanly at 200) and truncate long company names inside the "Find people" button so it never overflows the sidebar.
+- extension: send all open/unmapped form text, number, and cover-letter/additional-info fields to `/v1/ai/answer-form` with full profile, resume, and 3,000-character job context.
 - api: referral and connection-note drafts no longer mention a team or hiring manager, and carry no notes or placeholders.
+- api / web: accelerate For you keyword search via Meilisearch ID lookup, sort AI-evaluated jobs first in Best match, lower resume tailoring from 3 to 2 credits, bill resume chat edits at 1 credit (unblocked from Gemma-only routing), wire "Align fully" rewriting with larger output limits, and disable background Stage 2 auto-evaluation by default.
 
 ## [0.1.1] - 2026-11-30
 

@@ -9,7 +9,9 @@ import { ApiError } from '../lib/saas/client';
 import { groupWarnings } from '../lib/matchEvidence';
 import { applyReply, forApi, MAX_CHARS, undoTurn, type ChatDraft, type DraftChat } from '../lib/resumeChat';
 import { BETA_FREE } from '../lib/beta';
-import { credits } from '../lib/saas/limits';
+import { credits, creditsLeft } from '../lib/saas/limits';
+import { useAuth } from '../context/AuthContext';
+import { useCreditWeights } from '../lib/saas/hooks';
 import type { CandidateProfile } from '../types/profile';
 
 const SUGGESTIONS = ['Make the summary shorter', 'Emphasise leadership', 'Use more of the job’s keywords', 'Fit on one page'];
@@ -30,10 +32,14 @@ interface Props {
 }
 
 /**
- * Chat beside a tailored draft (POST /v1/ai/resume-chat, free with the draft). A right-hand column from lg, a bottom
+ * Chat beside a tailored draft (POST /v1/ai/resume-chat, 1 credit per edit). A right-hand column from lg, a bottom
  * sheet below it. Each reply lists what changed and can be undone back to the draft before it.
  */
 export function ResumeChat({ open, onClose, chat, draft, profile, onChange, onRetailor, retailorCost, queuedMessage }: Props) {
+  const { session } = useAuth();
+  const weights = useCreditWeights();
+  const chatCost = weights.chat ?? 1;
+  const left = session?.usage ? creditsLeft(session.usage) : null;
   const [text, setText] = useState('');
   const [working, setWorking] = useState(false);
   const [stage, setStage] = useState('');
@@ -98,7 +104,11 @@ export function ResumeChat({ open, onClose, chat, draft, profile, onChange, onRe
           <div className="min-w-0">
             <h2 className="flex items-center gap-1.5 text-base font-medium text-foreground"><Sparkles className="size-4 text-muted-foreground" />Ask AI to edit</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {ended ? 'Chat ended for this draft' : `Free with this draft · ${chat.turnsLeft} edit${chat.turnsLeft === 1 ? '' : 's'} left`}
+              {ended
+                ? 'Chat ended for this draft'
+                : BETA_FREE || session?.unlimited
+                  ? `${chat.turnsLeft} edit${chat.turnsLeft === 1 ? '' : 's'} left on this draft`
+                  : `${chat.turnsLeft} draft edit${chat.turnsLeft === 1 ? '' : 's'} left · ${credits(chatCost)} credit${chatCost === 1 ? '' : 's'} per edit${left !== null ? ` (${Math.floor(left / chatCost + 1e-9)} left in balance)` : ''}`}
             </p>
           </div>
           <IconButton label="Close chat" size="sm" onClick={onClose} className="-mr-1.5"><X /></IconButton>

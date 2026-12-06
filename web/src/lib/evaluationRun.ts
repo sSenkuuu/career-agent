@@ -2,9 +2,11 @@ import { useSyncExternalStore } from 'react';
 import { fetcher, ApiError } from './api';
 import { cachedFetcher } from './pageCache';
 import type { Job, JobDetailResponse, JobsResponse } from './api';
+import type { ForYouFilters } from './matchEstimate';
 import { getEvaluations, saveEvaluations } from './evaluations';
 import { getStoredProfile } from './profileStorage';
 import { evaluateJobs } from './saas/ai';
+import { ApiError as SaasApiError, saas } from './saas/client';
 import { addLog } from './logger';
 
 /**
@@ -58,18 +60,25 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * blip) waits and retries instead of dropping postings; anything else fails fast. The daily quota is final: the run
  * stops with the server's message rather than sleeping until midnight UTC.
  */
-async function fetchPatiently<T>(url: string, cache = false): Promise<T> {
+async function callPatiently<T>(fn: () => Promise<T>): Promise<T> {
   const waits = [2_000, 8_000, 20_000, 45_000];
   for (let attempt = 0; ; attempt++) {
     try {
-      return (await (cache ? cachedFetcher(url) : fetcher(url))) as T;
+      return await fn();
     } catch (e) {
-      const retryable = !(e instanceof ApiError) || (e.status === 429 && !e.daily) || e.status >= 500;
+      const isSaasLimit = e instanceof SaasApiError && (e.status === 401 || e.status === 402 || e.status === 403 || (e.status === 429 && (e.code === 'daily_limit' || e.code === 'ai_limit')));
+      const isApiLimit = e instanceof ApiError && e.daily;
+      const status = e instanceof SaasApiError ? e.status : e instanceof ApiError ? e.status : 0;
+      const retryable = !isSaasLimit && !isApiLimit && (status === 0 || status === 429 || status >= 500);
       if (!retryable || attempt >= waits.length || state.stopping) throw e;
-      await sleep(e instanceof ApiError && e.retryAfterSecs ? e.retryAfterSecs * 1000 : waits[attempt]);
+      const retryAfter = e instanceof ApiError && e.retryAfterSecs ? e.retryAfterSecs * 1000 : waits[attempt];
+      await sleep(retryAfter);
     }
   }
 }
+
+const fetchPatiently = <T,>(url: string, cache = false): Promise<T> =>
+  callPatiently(() => (cache ? cachedFetcher(url) : fetcher(url)) as Promise<T>);
 
 /** Runs `fn` over `items` with at most `limit` in flight. */
 async function mapLimited<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R>): Promise<R[]> {
@@ -90,11 +99,47 @@ type Candidate = { id: string; title: string; company: string; location?: string
 
 const textOf = (j: Job & { excerpt?: string | null }) => j.excerpt || j.description || j.cleaned_description || j.raw_description || '';
 
+async function scoreQueue(queue: Candidate[], onBatch?: () => void) {
+  // Score them, BATCH at a time, fetching a description only where the list carried none.
+  set({ phase: 'evaluating', target: queue.length });
+  for (let i = 0; i < queue.length && !state.stopping; i += BATCH) {
+    // Only needed when the API did not send excerpts; kept to a few at a time to stay under its rate limit.
+    const batch = await mapLimited(queue.slice(i, i + BATCH), 3, async (c) => {
+      if (c.description) return c;
+      try {
+        const d = await fetchPatiently<JobDetailResponse>(`/v1/jobs/${c.id}`);
+        return { ...c, description: textOf(d.job) };
+      } catch {
+        return c;
+      }
+    });
+    const usable = batch.filter((c) => c.description).map((c) => ({ ...c, description: c.description.slice(0, 4000) }));
+    const skipped = batch.length - usable.length;
+    if (usable.length) {
+      const now = new Date().toISOString();
+      const { results } = await evaluateJobs(usable, getStoredProfile());
+      saveEvaluations(results.map((r) => ({ ...r, evaluatedAt: r.evaluatedAt || now })));
+      addLog({
+        endpoint: 'POST /v1/ai/evaluate',
+        action: `Evaluate ${usable.length} postings`,
+        timestamp: now,
+        status: 200,
+        requestBody: { postings: usable.map((j) => `${j.title} · ${j.company}`) },
+        responseBody: { results },
+      });
+      set({ scored: state.scored + results.length, skipped: state.skipped + skipped });
+      onBatch?.();
+    } else {
+      set({ skipped: state.skipped + skipped });
+    }
+  }
+}
+
 /**
  * Evaluate up to `target` not-yet-scored postings for this search. `extra` (pinned postings) go first.
  * `keep` re-applies title exclusions and "Open to" for API versions that ignore those parameters.
  */
-export async function startRun(params: URLSearchParams, target: number, extra: Job[], keep: (j: Job) => boolean) {
+export async function startRun(params: URLSearchParams, target: number, extra: Job[], keep: (j: Job) => boolean, onBatch?: () => void) {
   if (isRunning() || target < 1) return;
   set({ ...IDLE, phase: 'collecting', target });
   const done = new Set(Object.keys(getEvaluations()));
@@ -106,7 +151,6 @@ export async function startRun(params: URLSearchParams, target: number, extra: J
   };
 
   try {
-    // 1. Find the postings: walk the result pages until there are enough unscored ones.
     extra.forEach(take);
     let offset = 0;
     let more = true;
@@ -122,38 +166,48 @@ export async function startRun(params: URLSearchParams, target: number, extra: J
       set({ found: queue.length });
     }
 
-    // 2. Score them, BATCH at a time, fetching a description only where the list carried none.
-    set({ phase: 'evaluating', target: queue.length });
-    for (let i = 0; i < queue.length && !state.stopping; i += BATCH) {
-      // Only needed when the API did not send excerpts; kept to a few at a time to stay under its rate limit.
-      const batch = await mapLimited(queue.slice(i, i + BATCH), 3, async (c) => {
-        if (c.description) return c;
-        try {
-          const d = await fetchPatiently<JobDetailResponse>(`/v1/jobs/${c.id}`);
-          return { ...c, description: textOf(d.job) };
-        } catch {
-          return c;
+    await scoreQueue(queue, onBatch);
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : String(e);
+    addLog({ endpoint: 'POST /v1/ai/evaluate', action: 'Evaluate postings', timestamp: new Date().toISOString(), status: 500, requestBody: {}, responseBody: { error: message } });
+    set({ failure: message });
+  } finally {
+    set({ phase: 'done', stopping: false });
+  }
+}
+
+/**
+ * Evaluate up to `target` unscored postings from the For you candidate list (`GET /v1/matches/candidates`).
+ * Walks pages across `candFilters`, skips already-scored candidates, then scores 20 at a time and calls `onBatch`.
+ */
+export async function startForYouRun(candFilters: ForYouFilters, target: number, extra: Job[] = [], onBatch?: () => void) {
+  if (isRunning() || target < 1) return;
+  set({ ...IDLE, phase: 'collecting', target });
+  const done = new Set(Object.keys(getEvaluations()));
+  const queue: Candidate[] = [];
+  const take = (j: Job & { excerpt?: string | null }) => {
+    if (queue.length >= target || done.has(j.id) || queue.some((q) => q.id === j.id)) return;
+    queue.push({ id: j.id, title: j.title, company: j.company, location: j.location || undefined, description: textOf(j) });
+  };
+
+  try {
+    extra.forEach(take);
+    let offset = 0;
+    let more = true;
+    while (more && queue.length < target && !state.stopping) {
+      const page = await callPatiently(() => saas().listCandidates({ ...candFilters, limit: PAGE, offset }));
+      for (const c of page.candidates) {
+        if (queue.length >= target) break;
+        if (c.score == null && !done.has(c.job.id)) {
+          take(c.job as Job & { excerpt?: string | null });
         }
-      });
-      const usable = batch.filter((c) => c.description).map((c) => ({ ...c, description: c.description.slice(0, 4000) }));
-      const skipped = batch.length - usable.length;
-      if (usable.length) {
-        const now = new Date().toISOString();
-        const { results } = await evaluateJobs(usable, getStoredProfile());
-        saveEvaluations(results.map((r) => ({ ...r, evaluatedAt: r.evaluatedAt || now })));
-        addLog({
-          endpoint: 'POST /v1/ai/evaluate',
-          action: `Evaluate ${usable.length} postings`,
-          timestamp: now,
-          status: 200,
-          requestBody: { postings: usable.map((j) => `${j.title} · ${j.company}`) },
-          responseBody: { results },
-        });
-        set({ scored: state.scored + results.length, skipped: state.skipped + skipped });
-      } else {
-        set({ skipped: state.skipped + skipped });
       }
+      more = Boolean(page.has_more) && page.candidates.length > 0;
+      offset += PAGE;
+      set({ found: queue.length });
     }
+
+    await scoreQueue(queue, onBatch);
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e);
     addLog({ endpoint: 'POST /v1/ai/evaluate', action: 'Evaluate postings', timestamp: new Date().toISOString(), status: 500, requestBody: {}, responseBody: { error: message } });

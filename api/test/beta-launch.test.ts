@@ -121,7 +121,8 @@ describe('MATCH_ALL_USERS', () => {
     process.env.MATCH_MAX_PER_COMPANY = '100'; // one seed company: the per-company cap now applies to every path, not what this tests
     const free = await signIn();
     const pro = await signIn(undefined, 'pro');
-    for (const u of [free, pro]) await putProfile(u.cookie, { target_roles: ['Engineer'], skills: ['Go'], country: 'IN' });
+    await putProfile(free.cookie, { target_roles: ['Engineer'], skills: ['Go'], country: 'IN', auto_evaluate_enabled: true });
+    await putProfile(pro.cookie, { target_roles: ['Engineer'], skills: ['Go'], country: 'IN', auto_evaluate_enabled: true, auto_evaluate_limit: 40 });
     for (let i = 0; i < 25; i++) await seedJob({ title: `Engineer ${i}`, country_code: 'IN' });
     await seedJob({ title: 'Engineer US', country_code: 'US' });
     await seedJob({ title: 'Engineer flagged', country_code: 'IN', is_flagged: true });
@@ -134,18 +135,15 @@ describe('MATCH_ALL_USERS', () => {
     expect(await n(`SELECT COUNT(*) AS n FROM user_job_scores WHERE user_id = '${free.id}'`)).toBe(0);
   });
 
-  it('serves free users up to MATCH_DAILY_FREE a day, with hard filters, and leaves Pro on its own limits', async () => {
+  it('serves opted-in free users up to auto_evaluate_limit a day, with hard filters, and leaves Pro on its own limit', async () => {
     process.env.MATCH_ALL_USERS = 'true';
     const { free, pro } = await setup();
-    expect((await cron('match')).json()).toMatchObject({ users: 2, scored: 15 + 26 - 1 });
-    expect(await n(`SELECT COUNT(*) AS n FROM user_job_scores WHERE user_id = '${free.id}'`)).toBe(15); // MATCH_DAILY_FREE default
+    expect((await cron('match')).json()).toMatchObject({ users: 2, scored: 20 + 25 });
+    expect(await n(`SELECT COUNT(*) AS n FROM user_job_scores WHERE user_id = '${free.id}'`)).toBe(20); // default auto_evaluate_limit
     expect(await n(`SELECT COUNT(*) AS n FROM user_job_scores WHERE user_id = '${pro.id}'`)).toBe(25); // not US, not flagged
     expect(await n(`SELECT COUNT(*) AS n FROM user_job_scores s JOIN jobs j ON j.id = s.job_id WHERE j.title IN ('Engineer US', 'Engineer flagged')`)).toBe(0);
-    // Same day, run again: the free user is done, no new model call for them.
+    // Same day, run again: the free user hit their 20-job daily cap, no new model call for them.
     scored = [];
-    await cron('match');
-    expect(await n(`SELECT COUNT(*) AS n FROM user_job_scores WHERE user_id = '${free.id}'`)).toBe(15);
-    process.env.MATCH_DAILY_FREE = '20';
     await cron('match');
     expect(await n(`SELECT COUNT(*) AS n FROM user_job_scores WHERE user_id = '${free.id}'`)).toBe(20);
   });

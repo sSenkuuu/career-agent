@@ -144,3 +144,75 @@ describe('report hygiene and connection state', () => {
     assert.equal(aiUnavailable(c, 1_000 + 11 * 60_000), false);
   });
 });
+
+describe('fillByForm relaxed question collection and answering', () => {
+  it('sends optional text, number, and cover letter / additional info textareas; skips OTP/captcha/search; preserves full text answers and 3000-char excerpt', async () => {
+    const { JSDOM } = await import('jsdom');
+    const longDesc = 'A'.repeat(3500);
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <main><h1>Senior Backend Engineer</h1><div class="job-description">${longDesc}</div></main>
+      <form>
+        <label for="fn">First Name</label><input id="fn" type="text" required>
+        <label for="opt_text">Have you built distributed systems?</label><input id="opt_text" type="text">
+        <label for="short_text">Team preference</label><input id="short_text" type="text">
+        <label for="yrs_go">Years of Go</label><input id="yrs_go" type="number">
+        <label for="cl">Cover Letter</label><textarea id="cl"></textarea>
+        <label for="add_info">Additional Information</label><textarea id="add_info"></textarea>
+        <label for="anything">Anything else?</label><textarea id="anything"></textarea>
+        <label for="sel">Preferred shift</label><select id="sel"><option value="">--</option><option>Day</option><option>Night</option></select>
+        <label for="otp">Enter OTP</label><input id="otp" type="text">
+        <label for="cap">Captcha</label><input id="cap" type="text">
+        <label for="sb">Filter</label><input id="sb" type="text" role="searchbox">
+        <label for="srch">Search</label><input id="srch" type="search">
+        <label for="att">Portfolio PDF</label><input id="att" type="file">
+      </form>
+    </body></html>`, { url: 'https://careers.acme.com/jobs/123' });
+    const w = dom.window as unknown as Record<string, unknown>;
+    for (const k of ['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLElement', 'HTMLButtonElement']) (globalThis as Record<string, unknown>)[k] = w[k];
+    const doc = dom.window.document;
+
+    let capturedQuestions: Array<{ n: number; q: string; options?: string[] }> = [];
+    let capturedExcerptLen = 0;
+
+    const r = await executeAutofill(profile, 'https://careers.acme.com/jobs/123', doc, {
+      job: { title: 'Senior Backend Engineer', company: 'Acme', location: 'Remote', description: longDesc },
+      mapLabels: noAI,
+      form: async (qs, job) => {
+        capturedQuestions = qs;
+        capturedExcerptLen = job.excerpt.length;
+        return qs.map((x) => {
+          if (/distributed systems/i.test(x.q)) return { n: x.n, a: 'Yes, I built high-throughput payment services in Go.' };
+          if (/Team preference/i.test(x.q)) return { n: x.n, a: 'Platform Infrastructure' };
+          if (/Years of Go/i.test(x.q)) return { n: x.n, a: '4 years' };
+          if (/Cover Letter/i.test(x.q)) return { n: x.n, a: 'I am excited to apply for the Senior Backend Engineer role.' };
+          if (/Additional Information/i.test(x.q)) return { n: x.n, a: 'Available within 60 days notice.' };
+          if (/Anything else/i.test(x.q)) return { n: x.n, a: 'Open to relocating.' };
+          if (/Preferred shift/i.test(x.q)) return { n: x.n, a: 'Day' };
+          return { n: x.n, a: '?' };
+        });
+      },
+    });
+
+    const asked = capturedQuestions.map((x) => x.q);
+    assert.ok(!asked.some((q) => /First Name/i.test(q)), 'already filled by deterministic rules');
+    assert.ok(asked.some((q) => /distributed systems/i.test(q)), 'optional text question included');
+    assert.ok(asked.some((q) => /Team preference/i.test(q)), 'short optional text input included');
+    assert.ok(asked.some((q) => /Years of Go/i.test(q)), 'optional number input included');
+    assert.ok(asked.some((q) => /Cover Letter/i.test(q)), 'cover letter textarea included');
+    assert.ok(asked.some((q) => /Additional Information/i.test(q)), 'additional info textarea included');
+    assert.ok(asked.some((q) => /Anything else/i.test(q)), 'anything else textarea included');
+    assert.ok(asked.some((q) => /Preferred shift/i.test(q)), 'select choice included');
+    assert.ok(!asked.some((q) => /OTP|Captcha|Filter|Search|Portfolio PDF/i.test(q)), 'non-question inputs excluded');
+
+    assert.equal(capturedExcerptLen, 3000, 'excerpt is passed up to 3000 chars');
+
+    assert.equal((doc.getElementById('opt_text') as HTMLInputElement).value, 'Yes, I built high-throughput payment services in Go.');
+    assert.equal((doc.getElementById('short_text') as HTMLInputElement).value, 'Platform Infrastructure');
+    assert.equal((doc.getElementById('yrs_go') as HTMLInputElement).value, '4');
+    assert.equal((doc.getElementById('cl') as HTMLTextAreaElement).value, 'I am excited to apply for the Senior Backend Engineer role.');
+    assert.equal((doc.getElementById('add_info') as HTMLTextAreaElement).value, 'Available within 60 days notice.');
+    assert.equal((doc.getElementById('anything') as HTMLTextAreaElement).value, 'Open to relocating.');
+    assert.equal((doc.getElementById('sel') as HTMLSelectElement).value, 'Day');
+    assert.match(r.message, /7 drafted by AI/);
+  });
+});

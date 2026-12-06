@@ -184,7 +184,7 @@ describe('billing', () => {
     expect(plans).toEqual({
       plans: [{ plan: 'pro', interval: 'month', currency: 'INR', amount: PRICE }],
       credits: { free: 10, pro: 200 },
-      weights: { evaluate: 0.5, evaluate_bulk: 2, draft: 0.5, tailor: 3, resume_import: 0.5, answer: 0.25 },
+      weights: { evaluate: 0.5, evaluate_bulk: 2, draft: 0.5, tailor: 2, resume_import: 0.5, answer: 0.25, chat: 1 },
       free_credits: 10, // Free's credits again, for older web builds
     });
   });
@@ -786,7 +786,8 @@ describe('single plan: pricing, checkout amounts, old Plus passes and receipts',
     for (const gone of ['tiers', 'list', 'early', 'offer']) expect(p).not.toHaveProperty(gone);
     expect(JSON.stringify(p)).not.toMatch(/plus|offer/i);
     expect(p.per_action.find((a: any) => a.key === 'answer').credits).toBe(0.25);
-    expect(p.per_action.find((a: any) => a.key === 'tailor').credits).toBe(3);
+    expect(p.per_action.find((a: any) => a.key === 'tailor').credits).toBe(2);
+    expect(p.per_action.find((a: any) => a.key === 'chat').credits).toBe(1);
   });
 
   it('stale env (OFFER_ACTIVE, LIST/OFFER prices, PRICE_INR_*) cannot change the price', async () => {

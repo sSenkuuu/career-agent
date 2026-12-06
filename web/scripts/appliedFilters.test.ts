@@ -24,8 +24,11 @@ test('an explicit country wins, Anywhere hides the default one', () => {
   assert.equal(appliedFilters(new URLSearchParams()).length, 0);
 });
 
-test('typed words are not filters: q and unknown skills add no pill', () => {
-  assert.equal(appliedFilters(new URLSearchParams('q=azure apim&skills=azure')).length, 0);
+test('typed words in q are not structured filters, while skills render as removable pills', () => {
+  assert.equal(appliedFilters(new URLSearchParams('q=azure apim')).length, 0);
+  const f = appliedFilters(new URLSearchParams('q=azure apim&skills=azure'));
+  assert.deepEqual(f.map((x) => ({ id: x.id, label: x.label })), [{ id: 'skills:azure', label: 'azure' }]);
+  assert.equal(f[0].without(new URLSearchParams('q=azure apim&skills=azure')).has('skills'), false);
 });
 
 test('one number of years reads "3 yrs", a range "3–5 yrs"', () => {

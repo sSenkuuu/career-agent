@@ -30,6 +30,22 @@ describe('draft options', () => {
   it('tailor skills are ordering hints only', () => {
     expect(optionsPrompt({ skills: ['Go'] }, true)).toMatch(/only those the resume already shows/);
   });
+  it('supports mode polish|full and add_skills array (max 12) for tailor', () => {
+    const tooMany = Array.from({ length: 15 }, (_, i) => `Skill${i}`);
+    const o = cleanOptions({ mode: 'full', add_skills: ['Kafka', 'Kafka', ...tooMany] });
+    expect(o.mode).toBe('full');
+    expect(o.add_skills).toHaveLength(12);
+    expect(o.add_skills?.[0]).toBe('Kafka');
+    expect(cleanOptions({ mode: 'focused' as any }).mode).toBeUndefined();
+    const have = profileSkillNames({ skills: ['React'] });
+    // Draft (with allowedSkills) drops mode and add_skills
+    expect(cleanOptions({ mode: 'full', add_skills: ['Kubernetes'], skills: ['react'] }, have)).toEqual({ skills: ['React'] });
+    const prompt = optionsPrompt({ mode: 'full', add_skills: ['Kafka', 'Go'] }, true);
+    expect(prompt).toContain('ALIGN FULLY');
+    expect(prompt).toContain('Kafka');
+    expect(prompt).toContain('Go');
+    expect(optionsPrompt({ mode: 'full', add_skills: ['Kafka'] }, false)).toBe('');
+  });
 });
 
 describe('feature settings', () => {

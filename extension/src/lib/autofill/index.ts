@@ -47,7 +47,7 @@ export interface AutofillExtras {
   /** The resume to attach: the stored PDF, a Blob, or a URL to fetch it from. */
   resume?: ResumeSource | null;
   /** The job this form applies to (pipeline record or the posting), for its country and company. */
-  job?: Pick<JobDetails, 'company' | 'location'> | null;
+  job?: (Pick<JobDetails, 'company' | 'location'> & Partial<Pick<JobDetails, 'title' | 'description'>>) | null;
   /** Cached AI mappings, normalized label → canonical key ("" = none fits). */
   labelKeys?: Record<string, string>;
   /** Answers the whole form's open questions in one request (/v1/ai/answer-form); left out when AI is not available. */
@@ -143,24 +143,31 @@ const CHOICE_KINDS = new Set(['select', 'radio', 'buttons', 'combobox', 'dropdow
 export const answerFormWithBackend: NonNullable<AutofillExtras['form']> = (questions, job) => answerForm(questions, job);
 
 /**
- * Everything the rules and the mapper left empty (dropdowns, radios, Yes/No rows and free-text questions) goes to
- * /v1/ai/answer-form as ONE request: the account pays per request. Answers come from the profile and resume only;
- * consent, EEO, personal data and company trivia are never sent. A "?" answer leaves the question empty.
+ * Everything the rules and the mapper left empty (dropdowns, radios, Yes/No rows, text/number inputs and free-text
+ * questions) goes to /v1/ai/answer-form as ONE request: the account pays per request. Answers come from the profile
+ * and resume only; a "?" answer leaves the question empty.
  */
 /** Why the last fillByForm left its questions empty (shown after the result), '' when it did not. */
 let formNote = '';
 
-async function fillByForm(doc: Document, url: string, form: NonNullable<AutofillExtras['form']>): Promise<Record<string, string>> {
+const NON_QUESTION_INPUT = /\b(captcha|recaptcha|hcaptcha|otp|one[- ]time\s*(?:code|pin|pass(?:word|code))|verification\s*code|security\s*code)\b|^search(?:\s+(?:jobs?|by|for|here|bar|results?))?$/i;
+
+function hasClearLabel(q: Question): boolean {
+  const clean = q.label.replace(/\s*\*\s*$/, '').trim();
+  return clean.length >= 2 && /[\p{L}\p{N}]/u.test(clean);
+}
+
+async function fillByForm(doc: Document, url: string, form: NonNullable<AutofillExtras['form']>, passedJob?: AutofillExtras['job']): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   formNote = '';
   const qs = collectQuestions(doc).filter((q) => {
     const choice = CHOICE_KINDS.has(q.kind);
-    // A required short-text box worded as a question ("Do you have 4+ years of …") is as much a question as a textarea.
-    const asked = (q.kind === 'text' || q.kind === 'number') && q.required && q.label.length > 25 && /\?|\b(do you|have you|are you|years of|describe|why)\b/i.test(q.label);
-    if ((!choice && q.kind !== 'textarea' && !asked) || !q.label || !isEmptyQuestion(q)) return false;
-    // Every empty choice goes to the AI, consent and EEO included: the user reviews the form before submitting.
-    if (choice) return true;
-    return !/cover letter|additional (information|comments)|anything else/i.test(q.label);
+    const openInput = q.kind === 'textarea' || q.kind === 'text' || q.kind === 'number';
+    if ((!choice && !openInput) || !hasClearLabel(q) || !isEmptyQuestion(q)) return false;
+    if (choice || q.kind === 'textarea') return true;
+    const el = q.el as HTMLElement;
+    if (el.getAttribute('role') === 'searchbox' || el.getAttribute('autocomplete') === 'one-time-code') return false;
+    return !NON_QUESTION_INPUT.test(q.label.replace(/\s*\*\s*$/, '').trim());
   }).slice(0, MAX_QUESTIONS);
   if (!qs.length) return out;
   // Comboboxes list their options only when opened: read them so the AI picks from the real choices.
@@ -171,7 +178,7 @@ async function fillByForm(doc: Document, url: string, form: NonNullable<Autofill
   }
   let d: Partial<JobDetails> | null = null;
   try { d = extractJobDetails(url, doc); } catch {}
-  const job = { title: d?.title || 'Position', company: d?.company || doc.title || 'Company', excerpt: (d?.description || '').slice(0, 1500) };
+  const job = { title: passedJob?.title || d?.title || 'Position', company: passedJob?.company || d?.company || doc.title || 'Company', excerpt: (passedJob?.description || d?.description || '').slice(0, 3000) };
   let answers: { n: number; a: string }[];
   try {
     answers = await form(qs.map((q, i) => ({
@@ -187,11 +194,23 @@ async function fillByForm(doc: Document, url: string, form: NonNullable<Autofill
     const q = qs[n - 1];
     const r = a.replace(/[*"]/g, '').trim();
     if (!q || !r || r === '?') continue;
-    if (q.kind === 'textarea') {
-      setNativeValue(q.el as HTMLTextAreaElement, a.trim());
+    if (q.kind === 'textarea' || q.kind === 'text') {
+      const text = a.trim();
+      setNativeValue(q.el as HTMLInputElement | HTMLTextAreaElement, text);
       markAIMapped(q.el);
       q.el.setAttribute('title', 'Drafted by AI from your profile and resume. Read it and edit before you submit.');
-      out[q.label.slice(0, 60)] = a.trim().slice(0, 60);
+      out[q.label.slice(0, 60)] = text.slice(0, 60);
+      continue;
+    }
+    if (q.kind === 'number') {
+      const m = r.replace(/,/g, '').match(/^\s*(-?\d+(?:\.\d+)?)\s*(?:years?|yrs?|months?|days?|hours?|hrs?|lpa|lakhs?|%)?\s*$/i);
+      const ans: Answer = m ? { text: m[1], num: Number(m[1]) } : { text: r };
+      const set = applyAnswer(q, ans);
+      const value = set instanceof Promise ? await set : set;
+      if (!value) continue;
+      markAIMapped(q.el);
+      q.el.setAttribute('title', 'Drafted by AI from your profile and resume. Read it and edit before you submit.');
+      out[q.label.slice(0, 60)] = value.slice(0, 60);
       continue;
     }
     const ans: Answer = /^yes\b/i.test(r) ? { text: 'Yes', yes: true } : /^no\b/i.test(r) ? { text: 'No', yes: false } : { text: r };
@@ -230,7 +249,7 @@ export async function executeAutofill(
   const aiMapped = ai.filled;
   const attached = await attachResume(doc, extras.resume);
   formNote = '';
-  const drafted = extras.form ? await fillByForm(doc, url, extras.form) : {};
+  const drafted = extras.form ? await fillByForm(doc, url, extras.form, extras.job) : {};
   const draftCount = Object.keys(drafted).length;
   const fromBank = filled.filter((f) => f.source === 'bank').length;
   const aiCount = Object.keys(aiMapped).length;

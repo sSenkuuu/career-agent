@@ -221,8 +221,12 @@ describe('GET /v1/matches/candidates ordering and min_score', () => {
     await put(u.cookie, { skills: ['rust', 'python', 'go'], target_roles: ['Backend Engineer'], total_yoe: 4, country: 'IN', min_score: 0 });
     const all = (await cands(u.cookie)).candidates;
     expect(all.map((c: any) => c.job.id)).toContain(weak);
-    const all_s = all.map(shown);
-    expect(all_s).toEqual([...all_s].sort((x: number, y: number) => y - x));
+    // AI-evaluated jobs sort first (descending), followed by non-AI estimates (descending).
+    const aiScores = all.filter((c: any) => c.score != null).map(shown);
+    const estScores = all.filter((c: any) => c.score == null).map(shown);
+    expect(aiScores).toEqual([...aiScores].sort((x: number, y: number) => y - x));
+    expect(estScores).toEqual([...estScores].sort((x: number, y: number) => y - x));
+    expect(all.map(shown)).toEqual([...aiScores, ...estScores]);
   });
 
   it('ranks Staff/Head roles below the plain one for a 4-year profile', async () => {

@@ -7,6 +7,7 @@ const LABEL: Record<string, string> = {
   draft: 'Drafts', ai_drafts: 'Drafts', drafts: 'Drafts',
   resume_import: 'Resume imports', ai_resume_import: 'Resume imports',
   draft_answer: 'Answers to form questions', ai_tailor: 'Tailored resumes',
+  resume_chat: 'Resume chat edits', chat: 'Resume chat edits',
 };
 const label = (k: string) => LABEL[k] ?? k.replace(/^ai_/, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 /** "What costs credits": the response's weights when present, else the beta defaults. */
@@ -14,7 +15,8 @@ const COSTS: Array<[string, string[], number]> = [
   ['Single evaluation', ['evaluate', 'score'], 0.5],
   ['Cover letter', ['draft', 'cover_letter'], 0.5],
   ['Resume import', ['resume_import'], 0.5],
-  ['Tailored resume, chat edits included', ['tailor'], 3],
+  ['Tailored resume', ['tailor'], 2],
+  ['Resume chat edit', ['chat', 'resume_chat'], 1],
   ['Answers', ['answer', 'autofill_map'], 0.25],
 ];
 const costOf = (w: Record<string, number> | undefined, keys: string[], dflt: number) => keys.map((k) => w?.[k]).find((n) => typeof n === 'number') ?? dflt;

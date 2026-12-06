@@ -9,12 +9,12 @@ import type { Feature, PlanId, Usage } from './session';
  * Pro: CREDITS_PRO (200) per billing month, stored on the pass at checkout (subscriptions.credits); a pass bought earlier has none stored and
  * keeps what it was sold with (Pro 400, Plus 200). Each kind of call spends its weight (AI_CREDIT_WEIGHTS, JSON merged over
  * the defaults): a single-job evaluation 0.5, a bulk evaluation (2..20 jobs in one call) 2 flat per call, a cover letter or cold
- * email 0.5, a tailored resume 3 (its AI chat turns, POST /v1/ai/resume-chat, are then free), a resume import 0.5, an extension answer (draft-answer, or an autofill-map call that
+ * email 0.5, a tailored resume 2, a resume chat edit (POST /v1/ai/resume-chat) 1, a resume import 0.5, an extension answer (draft-answer, or an autofill-map call that
  * reaches the model) 0.25. Usage is stored in quarter-credits, so
  * weights are multiples of 0.25. Env is read at call time.
  */
-export type CreditKind = 'evaluate' | 'evaluate_bulk' | 'draft' | 'tailor' | 'resume_import' | 'answer';
-const WEIGHT_DEFAULTS: Record<CreditKind, number> = { evaluate: 0.5, evaluate_bulk: 2, draft: 0.5, tailor: 3, resume_import: 0.5, answer: 0.25 };
+export type CreditKind = 'evaluate' | 'evaluate_bulk' | 'draft' | 'tailor' | 'resume_import' | 'answer' | 'chat';
+const WEIGHT_DEFAULTS: Record<CreditKind, number> = { evaluate: 0.5, evaluate_bulk: 2, draft: 0.5, tailor: 2, resume_import: 0.5, answer: 0.25, chat: 1 };
 
 /** The weights, in credits. An override that is not a multiple of 0.25 (or not >= 0) keeps the default. */
 export function creditWeights(): Record<CreditKind, number> {
@@ -55,10 +55,10 @@ export function planCredits(plan: PlanId | 'basic', stored?: number | null): num
   return raw && Number.isInteger(n) && n >= 0 ? n : fallback;
 }
 
-/** ai_requests.feature (and entitlement) -> what it spends. background_match and resume_chat spend nothing. */
+/** ai_requests.feature (and entitlement) -> what it spends. Unbilled background_match spends nothing. */
 export const KIND_OF: Record<string, CreditKind> = {
   ai_evaluate: 'evaluate', ai_drafts: 'draft', ai_tailor: 'tailor', ai_resume_import: 'resume_import',
-  draft_answer: 'answer', autofill_map: 'answer',
+  draft_answer: 'answer', autofill_map: 'answer', resume_chat: 'chat',
 };
 
 /** Quarter-credits for `n` calls of `kind`. */

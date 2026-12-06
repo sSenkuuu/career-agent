@@ -22,7 +22,7 @@ async function user(email = `u${++n}-${Date.now()}@example.com`): Promise<U> {
   );
   return { id: rows[0].id, email, cookie: `ca_session=${token}` };
 }
-const as = (u: U | null, method: 'GET' | 'POST', url: string, body?: unknown) =>
+const as = (u: U | null, method: 'GET' | 'POST' | 'DELETE', url: string, body?: unknown) =>
   app.inject({ method, url, headers: { ...json, ...(u ? { cookie: u.cookie } : {}) }, payload: body === undefined ? undefined : JSON.stringify(body) });
 const adm = (method: 'GET' | 'POST', url: string, body?: unknown) =>
   app.inject({ method, url, headers: { ...json, 'x-admin-proxy-token': PROXY, 'x-admin-proxy-email': ADMIN }, payload: body === undefined ? undefined : JSON.stringify(body) });
@@ -70,6 +70,11 @@ describe('user routes', () => {
 
     expect((await as(a, 'POST', '/v1/notifications/read-all')).json()).toMatchObject({ updated: 1, unread: 0 });
     expect((await as(a, 'GET', '/v1/notifications/unread-count')).json()).toEqual({ unread: 0 });
+
+    const del = await as(a, 'DELETE', '/v1/notifications');
+    expect(del.statusCode).toBe(200);
+    expect(del.json()).toEqual({ deleted: 3, unread: 0 });
+    expect((await as(a, 'GET', '/v1/notifications')).json()).toEqual({ notifications: [], unread: 0 });
   });
 
   it('pages with limit and before', async () => {
@@ -202,6 +207,17 @@ describe('match alert coalescing and cooldown', () => {
     // With cooldown elapsed (0ms), inserts a fresh unread alert
     expect(await notifyMatchAlert(a.id, { title: '3 new matches', body: 'Later batch', link: '/matches' }, undefined, 0)).toBe('inserted');
     expect((await as(a, 'GET', '/v1/notifications/unread-count')).json()).toEqual({ unread: 1 });
+  });
+
+  it('keeps unread admin broadcasts pinned above newer or coalesced match alerts', async () => {
+    const a = await user();
+    await send({ title: 'Platform Update', body: 'New feature', link: '/pricing' });
+    await new Promise((r) => setTimeout(r, 10));
+    await notifyMatchAlert(a.id, { title: '2 new matches', body: 'Batch 1', link: '/matches' });
+    await notifyMatchAlert(a.id, { title: '4 new matches', body: 'Batch 2', link: '/matches' });
+
+    const list = (await as(a, 'GET', '/v1/notifications')).json();
+    expect(list.notifications.map((n: any) => n.title)).toEqual(['Platform Update', '4 new matches']);
   });
 });
 

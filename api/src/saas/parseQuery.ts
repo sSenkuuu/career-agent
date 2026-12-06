@@ -84,7 +84,7 @@ export function registerParseQuery(app: FastifyInstance, model: ModelClient) {
 
     let parsed: ReturnType<typeof sanitizeParsed>;
     try {
-      const r = await model.generateJson(parsePrompt(q), 300, 'answer', 'answer');
+      const r = await model.generateJson(parsePrompt(q), 300, 'default', 'parse');
       parsed = sanitizeParsed(parseJson(r.text));
     } catch (err) {
       if (err instanceof AiNotConfigured) throw err; // self-host with no AI: 503 ai_not_configured

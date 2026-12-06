@@ -44,6 +44,12 @@ export interface Profile {
   push_enabled?: boolean;
   /** One Telegram message per new match for Pro users with Telegram linked (src/saas/telegram.ts); on unless false. */
   telegram_instant?: boolean;
+  /** How often new match alerts are sent (`instant` | `6h` | `daily` | `off`). Unset behaves as `instant`. */
+  alert_frequency?: 'instant' | '6h' | 'daily' | 'off';
+  /** Opt-in background AI evaluation (Stage 2); off by default and billed at bulk credit rates when enabled. */
+  auto_evaluate_enabled?: boolean;
+  /** Daily cap on background AI evaluations (20 | 40 | 60 | 100, default 20). */
+  auto_evaluate_limit?: number;
   /** Where the user would work. Unset: the matcher uses `country` alone, as before. */
   open_to?: OpenTo;
 }
@@ -56,7 +62,8 @@ export interface OpenTo {
 
 const OPTIONAL = [
   'current_ctc_lpa', 'expected_ctc_lpa', 'notice_days', 'serving_notice', 'last_working_day', 'work_mode',
-  'total_yoe', 'relevant_yoe', 'yoe_pref_min', 'yoe_pref_max', 'fresher', 'grad_year', 'push_enabled', 'telegram_instant', 'digest_weekday', 'work_authorization',
+  'total_yoe', 'relevant_yoe', 'yoe_pref_min', 'yoe_pref_max', 'fresher', 'grad_year', 'push_enabled', 'telegram_instant',
+  'alert_frequency', 'auto_evaluate_enabled', 'auto_evaluate_limit', 'digest_weekday', 'work_authorization',
   'resume_text',
 ] as const;
 
@@ -118,6 +125,9 @@ const profileSchema = {
     current_ctc_variable_lpa: { type: 'number', minimum: 0, maximum: 1000 },
     push_enabled: { type: 'boolean' },
     telegram_instant: { type: 'boolean' },
+    alert_frequency: { type: 'string', enum: ['instant', '6h', 'daily', 'off'] },
+    auto_evaluate_enabled: { type: 'boolean' },
+    auto_evaluate_limit: { type: 'integer', enum: [20, 40, 60, 100] },
     open_to: {
       type: 'object',
       additionalProperties: false,
@@ -154,6 +164,15 @@ export function normalizeProfile(input: Profile & WebAliases): Profile {
   }
   if (p.yoe_pref_min !== undefined && p.yoe_pref_max !== undefined && p.yoe_pref_min > p.yoe_pref_max) {
     throw new SaasError(400, 'invalid_input', 'Minimum experience preference cannot be more than maximum.');
+  }
+  if (p.alert_frequency !== undefined && !['instant', '6h', 'daily', 'off'].includes(p.alert_frequency)) {
+    throw new SaasError(400, 'invalid_input', 'Alert frequency must be instant, 6h, daily or off.');
+  }
+  if (p.auto_evaluate_limit !== undefined && ![20, 40, 60, 100].includes(p.auto_evaluate_limit)) {
+    throw new SaasError(400, 'invalid_input', 'Auto-evaluate limit must be 20, 40, 60 or 100.');
+  }
+  if (p.auto_evaluate_enabled && p.auto_evaluate_limit === undefined) {
+    p.auto_evaluate_limit = 20;
   }
   const headline = p.headline?.trim();
   const summary = p.summary?.trim();

@@ -36,14 +36,14 @@ test('q preserves quotes and leading minus as typed for Meilisearch', () => {
   assert.equal(jobsParams(f('q="azure, apim"')).get('q'), '"azure, apim"');
 });
 
-test('skills never reach q or `skills`; only the explicit must-have control sends must_skills', () => {
+test('typed q never injects skills; explicit skills and must_skills params are forwarded cleanly', () => {
   const p = jobsParams(f('q=azure apim&must_skills=python,github actions'));
   assert.equal(p.get('q'), 'azure apim');
   assert.equal(p.get('must_skills'), 'python,github actions');
   assert.equal(p.has('skills'), false);
-  // An old link's `skills` is not a filter any more.
-  assert.equal(jobsParams(f('q=react&skills=react')).has('skills'), false);
-  assert.equal(jobsParams(f('q=react&skills=react')).get('q'), 'react');
+  const withSkills = jobsParams(f('q=react&skills=react,typescript'));
+  assert.equal(withSkills.get('skills'), 'react,typescript');
+  assert.equal(withSkills.get('q'), 'react');
 });
 
 test('only what the user set (and the visible default country) is sent', () => {

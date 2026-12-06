@@ -795,8 +795,8 @@ describe('web push', () => {
     };
     const u = await signIn('pro');
     const quiet = await signIn('pro');
-    await putProfile(u.cookie, { target_roles: ['SDE', 'Backend', 'Engineer'], min_score: 75, push_enabled: true });
-    await putProfile(quiet.cookie, { target_roles: ['SDE', 'Backend', 'Engineer'], min_score: 75 });
+    await putProfile(u.cookie, { target_roles: ['SDE', 'Backend', 'Engineer'], min_score: 75, push_enabled: true, auto_evaluate_enabled: true });
+    await putProfile(quiet.cookie, { target_roles: ['SDE', 'Backend', 'Engineer'], min_score: 75, auto_evaluate_enabled: true });
     await json('POST', '/v1/push/subscribe', u.cookie, sub(1));
     await json('POST', '/v1/push/subscribe', u.cookie, sub(2));
     await json('POST', '/v1/push/subscribe', quiet.cookie, sub(3));
@@ -915,7 +915,7 @@ describe('Telegram alerts', () => {
   const prep = async (plan: 'pro' | 'free' | 'plus' = 'pro', profile: object = {}) => {
     enable();
     const u = await signIn(plan);
-    await putProfile(u.cookie, { target_roles: ['SDE', 'Backend', 'Engineer'], min_score: 75, ...profile });
+    await putProfile(u.cookie, { target_roles: ['SDE', 'Backend', 'Engineer'], min_score: 75, auto_evaluate_enabled: true, ...profile });
     if (plan === 'pro') await hook(update(`/start ${await link(u.cookie)}`));
     return u;
   };
@@ -924,7 +924,7 @@ describe('Telegram alerts', () => {
     scoreBy({ 'SDE-2': 88, Backend: 81 });
     const u = await prep();
     const other = await signIn('pro');
-    await putProfile(other.cookie, { target_roles: ['SDE', 'Backend', 'Engineer'], min_score: 75 });
+    await putProfile(other.cookie, { target_roles: ['SDE', 'Backend', 'Engineer'], min_score: 75, auto_evaluate_enabled: true });
     await seedJob({ company: 'Razorpay', title: 'SDE-2', location: 'Bengaluru', apply_url: 'https://razorpay.com/apply?a=1&b=2' });
     await seedJob({ company: 'Zeta', title: 'Backend Developer' });
     await seedJob({ company: 'Acme', title: 'QA Engineer' });
@@ -974,7 +974,7 @@ describe('Telegram alerts', () => {
       `INSERT INTO subscriptions (user_id, provider, provider_subscription_id, plan, status, interval, currency, amount, current_period_end, cancel_at_period_end, once)
        VALUES ($1, 'razorpay', $2, 'basic', 'active', 'month', 'INR', 149, NOW() + INTERVAL '20 days', TRUE, TRUE)`, [u.id, `order_${u.id}`]
     );
-    await putProfile(u.cookie, { target_roles: ['SDE'], min_score: 75 });
+    await putProfile(u.cookie, { target_roles: ['SDE'], min_score: 75, auto_evaluate_enabled: true });
     await hook(update(`/start ${await link(u.cookie)}`));
     // Migration 0067, twice: idempotent.
     const migration = readFileSync(path.join(__dirname, '../migrations/0067_single_pro_plan.sql'), 'utf8');
@@ -1118,7 +1118,7 @@ describe('profile open_to', () => {
     const scored = async (open_to: object) => {
       await pool.query('DELETE FROM user_job_scores');
       const u = await signIn('pro');
-      await putProfile(u.cookie, { target_roles: ['Engineer'], open_to });
+      await putProfile(u.cookie, { target_roles: ['Engineer'], auto_evaluate_enabled: true, open_to });
       await cronMatch();
       const { rows } = await pool.query('SELECT job_id FROM user_job_scores WHERE user_id = $1', [u.id]);
       const ids = new Set(rows.map((r) => r.job_id));

@@ -30,19 +30,24 @@ export async function runAlerts(log: FastifyBaseLogger): Promise<{ users: number
      FROM user_profiles p
      JOIN users u ON u.id = p.user_id
      WHERE u.deleted_at IS NULL
+       AND COALESCE(p.profile->>'alert_frequency', 'instant') <> 'off'
        AND (
          COALESCE((p.profile->>'telegram_instant')::boolean, true) = true
          OR COALESCE((p.profile->>'push_enabled')::boolean, false) = true
        )
        AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = p.user_id AND s.status <> 'created')
-       AND (
-         (COALESCE((p.profile->>'telegram_instant')::boolean, true) = true
-          AND EXISTS (SELECT 1 FROM telegram_links t WHERE t.user_id = p.user_id AND t.blocked_at IS NULL))
-         OR (COALESCE((p.profile->>'push_enabled')::boolean, false) = true
-             AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = p.user_id))
-         OR p.last_alert_at IS NULL
-         OR p.last_alert_at < now() - interval '2 hours'
-       )
+       AND CASE COALESCE(p.profile->>'alert_frequency', 'instant')
+         WHEN '6h' THEN p.last_alert_at IS NULL OR p.last_alert_at < now() - interval '6 hours'
+         WHEN 'daily' THEN p.last_alert_at IS NULL OR p.last_alert_at < now() - interval '24 hours'
+         ELSE (
+           (COALESCE((p.profile->>'telegram_instant')::boolean, true) = true
+            AND EXISTS (SELECT 1 FROM telegram_links t WHERE t.user_id = p.user_id AND t.blocked_at IS NULL))
+           OR (COALESCE((p.profile->>'push_enabled')::boolean, false) = true
+               AND EXISTS (SELECT 1 FROM push_subscriptions ps WHERE ps.user_id = p.user_id))
+           OR p.last_alert_at IS NULL
+           OR p.last_alert_at < now() - interval '2 hours'
+         )
+       END
      ORDER BY p.last_alert_at NULLS FIRST, p.updated_at`
   );
 
@@ -52,11 +57,16 @@ export async function runAlerts(log: FastifyBaseLogger): Promise<{ users: number
 
   for (const row of rows) {
     try {
+      const profile = row.profile;
+      const freq = profile.alert_frequency;
+      if (freq === 'off' || (profile.telegram_instant === false && !profile.push_enabled)) continue;
+      const lastMs = row.last_alert_at ? new Date(row.last_alert_at).getTime() : 0;
+      if (freq === '6h' && lastMs && Date.now() - lastMs < 6 * 3600 * 1000) continue;
+      if (freq === 'daily' && lastMs && Date.now() - lastMs < 24 * 3600 * 1000) continue;
+
       const account = await accountFor(row.user_id);
       if (!entitlementsFor(account.plan).includes('instant_alerts')) continue;
       users++;
-
-      const profile = row.profile;
       const minScore = profile.min_score ?? DEFAULT_MIN_SCORE;
       setCronStage('alerts.stage1');
       const s1 = await stage1(row.user_id, profile, { limit: 100, unscored: false, minScore, background: true }, log);
@@ -90,7 +100,8 @@ export async function runAlerts(log: FastifyBaseLogger): Promise<{ users: number
         alerted++;
         totalJobs += toAlert.length;
         const n = toAlert.length;
-        await notifyMatchAlert(row.user_id, { title: `${n} new match${n === 1 ? '' : 'es'}`, body: matchPushText(toAlert.map((c) => ({ company: c.company ?? '', title: c.title ?? '', score: c.score ?? c.match })), minScore), link: '/matches' }, log);
+        const cooldownMs = freq === '6h' ? 6 * 3600 * 1000 : freq === 'daily' ? 24 * 3600 * 1000 : undefined;
+        await notifyMatchAlert(row.user_id, { title: `${n} new match${n === 1 ? '' : 'es'}`, body: matchPushText(toAlert.map((c) => ({ company: c.company ?? '', title: c.title ?? '', score: c.score ?? c.match })), minScore), link: '/matches' }, log, cooldownMs);
 
         // Send Telegram alert if enabled (default is true)
         if (profile.telegram_instant !== false) {

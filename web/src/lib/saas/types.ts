@@ -54,7 +54,7 @@ export interface Subscription {
 
 
 /** What one call of each kind spends, in credits (GET /v1/billing/plans and the session's `weights`). */
-export type CreditWeights = Record<'evaluate' | 'evaluate_bulk' | 'draft' | 'tailor' | 'resume_import' | 'answer', number>;
+export type CreditWeights = Record<'evaluate' | 'evaluate_bulk' | 'draft' | 'tailor' | 'resume_import' | 'answer' | 'chat', number>;
 
 /** GET /v1/pricing (public): the one paid plan's price and credits as the server decides them, and the credit cost table. */
 export interface Pricing {

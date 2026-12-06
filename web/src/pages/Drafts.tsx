@@ -554,7 +554,7 @@ export function Drafts() {
           <ResumeHint to="/profile#resume" message="Add your resume to start drafting with AI." actionLabel="Add resume" />
           <p className="max-w-prose text-sm text-muted-foreground">
             {isResume
-            ? 'AI tailors a copy of the resume you pick: it moves your most relevant bullets and skills up and rewords a few in the posting’s terms. Your resume itself never changes, nothing is left out, and every edit is checked against what your resume says.' + (BETA_FREE ? '' : ` Tailoring uses ${fmtCredits(weights.tailor)} AI credit${weights.tailor === 1 ? '' : 's'}, and asking the AI for changes to that draft is included; the PDF is free.`)
+            ? 'AI tailors a copy of the resume you pick: it moves your most relevant bullets and skills up and rewords a few in the posting’s terms. Your resume itself never changes, nothing is left out, and every edit is checked against what your resume says.' + (BETA_FREE ? '' : ` Tailoring uses ${fmtCredits(weights.tailor)} AI credit${weights.tailor === 1 ? '' : 's'}, and each AI chat edit on that draft uses ${fmtCredits(weights.chat)} credit${weights.chat === 1 ? '' : 's'}; the PDF is free.`)
             : (BETA_FREE ? '' : `Each draft uses ${fmtCredits(weights.draft)} AI credit${weights.draft === 1 ? '' : 's'}. `) + 'Edit before you send.'}
           </p>
           <div>

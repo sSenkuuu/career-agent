@@ -121,3 +121,51 @@ test('resumeChat posts the turn as JSON; 403 draft_token_invalid and 429 chat_li
     await assert.rejects(saas().resumeChat(input), (e: { status: number; code: string }) => e.status === s && e.code === code);
   }
 });
+
+test('clearNotifications sends DELETE /v1/notifications with application/json', async () => {
+  const seen: Array<[string, string | undefined]> = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    seen.push([`${init.method ?? 'GET'} ${new URL(url).pathname}`, (init.headers as Record<string, string>)['content-type']]);
+    return Response.json({ deleted: 2, unread: 0 });
+  }) as typeof fetch;
+  await saas().clearNotifications();
+  assert.deepEqual(seen, [['DELETE /v1/notifications', 'application/json']]);
+});
+
+test('putProfile forwards alert_frequency and auto_evaluate settings', async () => {
+  let sentBody: Record<string, unknown> | null = null;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    sentBody = JSON.parse(String(init.body));
+    return Response.json({ profile: sentBody });
+  }) as typeof fetch;
+
+  const profile = {
+    skills: ['TypeScript'],
+    target_roles: ['Engineer'],
+    locations: ['Remote'],
+    excludes: [],
+    min_score: 70,
+    digest_enabled: false,
+    alert_frequency: '6h' as const,
+    auto_evaluate_enabled: true,
+    auto_evaluate_limit: 40,
+  };
+  const res = await saas().putProfile(profile);
+  assert.equal(res.profile.alert_frequency, '6h');
+  assert.equal(res.profile.auto_evaluate_enabled, true);
+  assert.equal(res.profile.auto_evaluate_limit, 40);
+  assert.equal(sentBody?.alert_frequency, '6h');
+  assert.equal(sentBody?.auto_evaluate_enabled, true);
+  assert.equal(sentBody?.auto_evaluate_limit, 40);
+});
+
+test('resumeChat returns credits and creditsLeft when present', async () => {
+  globalThis.fetch = (async () => Response.json({
+    reply: 'Done', tex: 'b', edits: [], changes: [], rejected: [], warnings: [], turns_left: 49, credits: 1, creditsLeft: 9,
+  })) as typeof fetch;
+  const out = await saas().resumeChat({
+    draft_token: 't', job_id: '00000000-0000-0000-0000-000000000000', tex: 'a', messages: [{ role: 'user', content: 'shorter' }],
+  });
+  assert.equal(out.credits, 1);
+  assert.equal(out.creditsLeft, 9);
+});

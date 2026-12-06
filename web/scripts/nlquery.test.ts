@@ -55,3 +55,13 @@ test('legacy detectBox helper extracts filters for backwards compatibility', () 
   assert.equal(r.filters.workplace, 'remote');
   assert.equal(r.text, 'azure apim');
 });
+
+test('parseQuery skills round-trip through filtersToParams and chipsFromParams', () => {
+  const r = parseQuery('java react bangalore 3-5 yrs');
+  const params = filtersToParams(r.filters);
+  assert.equal(params.skills, 'java,react');
+  assert.equal(params.cities, 'Bengaluru');
+  const chips = chipsFromParams(new URLSearchParams(params));
+  assert.ok(chips.some((c) => c.keys === 'skills:java' && c.label === 'java'));
+  assert.ok(chips.some((c) => c.keys === 'skills:react' && c.label === 'react'));
+});

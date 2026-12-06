@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isPaidPlan, aiFailureText, allowanceLeft, cannotRecur, capNotice, limitInfo, resetDay, resetPhrase } from '../src/lib/saas/limits.ts';
+import { CREDIT_WEIGHTS, KIND_OF, isPaidPlan, aiFailureText, allowanceLeft, cannotRecur, capNotice, limitInfo, resetDay, resetPhrase } from '../src/lib/saas/limits.ts';
 
 test('resume_limit: free gets the upgrade path, Pro is told to delete one', () => {
   const free = limitInfo(409, { code: 'resume_limit', limit: 1 }, 'free');
@@ -144,4 +144,21 @@ test('isPaidPlan: plus, basic and pro count as paid, free and unknown do not', (
   assert.equal(isPaidPlan('free'), false);
   assert.equal(isPaidPlan(undefined), false);
   assert.equal(isPaidPlan(null), false);
+});
+
+test('CREDIT_WEIGHTS and allowanceLeft reflect tailor=2 and resume_chat=1', () => {
+  assert.equal(CREDIT_WEIGHTS.tailor, 2);
+  assert.equal(CREDIT_WEIGHTS.chat, 1);
+  assert.equal(KIND_OF.resume_chat, 'chat');
+
+  const twoLeft = { creditsIncluded: 10, creditsUsed: 8, credits: { used: 8, limit: 10 } };
+  assert.equal(allowanceLeft(twoLeft, 'ai_tailor'), 1);
+  assert.equal(allowanceLeft(twoLeft, 'resume_chat'), 2);
+  assert.equal(allowanceLeft(twoLeft, 'chat'), 2);
+
+  const oneLeft = { creditsIncluded: 10, creditsUsed: 9, credits: { used: 9, limit: 10 } };
+  assert.equal(allowanceLeft(oneLeft, 'ai_tailor'), 0);
+  assert.equal(allowanceLeft(oneLeft, 'resume_chat'), 1);
+
+  assert.equal(allowanceLeft({ creditsIncluded: 45, creditsUsed: 8, features: { draft: { used: 1, limit: 4 } } }, 'resume_chat'), 3);
 });

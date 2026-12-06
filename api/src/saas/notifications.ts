@@ -55,7 +55,6 @@ export async function notifyMatchAlert(
     if (unread.rows[0]) {
       const nid = unread.rows[0].notification_id;
       await pool.query('UPDATE notifications SET title = $2, body = $3, link = $4 WHERE id = $1', [nid, title, body, link]);
-      await pool.query('UPDATE user_notifications SET delivered_at = now() WHERE notification_id = $1 AND user_id = $2', [nid, userId]);
       return 'coalesced';
     }
     if (cooldownMs > 0) {
@@ -96,10 +95,10 @@ export async function notificationRoutes(app: FastifyInstance) {
     if (before && Number.isNaN(before.getTime())) throw new SaasError(400, 'invalid_input', '`before` must be an ISO date.');
     const [{ rows }, unread] = await Promise.all([
       pool.query(
-        `SELECT n.id, n.kind, n.title, n.body, n.link, u.delivered_at AS created_at, u.viewed_at, u.clicked_at
+        `SELECT n.id, n.kind, n.broadcast, n.title, n.body, n.link, u.delivered_at AS created_at, u.viewed_at, u.clicked_at
          FROM user_notifications u JOIN notifications n ON n.id = u.notification_id
          WHERE u.user_id = $1 AND ($2::timestamptz IS NULL OR u.delivered_at < $2)
-         ORDER BY u.delivered_at DESC, n.id LIMIT $3`,
+         ORDER BY ($2::timestamptz IS NULL AND (n.kind = 'platform' OR n.broadcast) AND u.viewed_at IS NULL) DESC, u.delivered_at DESC, n.id LIMIT $3`,
         [user.id, before, limit]
       ),
       unreadCount(user.id),
@@ -119,6 +118,12 @@ export async function notificationRoutes(app: FastifyInstance) {
     const user = await requireUser(request);
     const r = await pool.query('UPDATE user_notifications SET viewed_at = now() WHERE user_id = $1 AND viewed_at IS NULL', [user.id]);
     return { updated: r.rowCount ?? 0, unread: 0 };
+  });
+
+  app.delete('/v1/notifications', async (request) => {
+    const user = await requireUser(request);
+    const r = await pool.query('DELETE FROM user_notifications WHERE user_id = $1', [user.id]);
+    return { deleted: r.rowCount ?? 0, unread: 0 };
   });
 
   // Both are idempotent and answer 404 for a notification that is not this user's (never another user's state).

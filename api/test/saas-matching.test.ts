@@ -180,7 +180,7 @@ describe('/v1/profile', () => {
     for (const bad of [
       { min_score: 101 }, { min_score: -1 }, { min_score: 7.5 }, { country: 'IND' },
       { skills: [{ name: 'Go' }] }, { target_roles: Array(21).fill('x') }, { digest_enabled: 'maybe' },
-      { digest_frequency: 'hourly' }, { digest_weekday: 7 }, [],
+      { digest_frequency: 'hourly' }, { digest_weekday: 7 }, { alert_frequency: 'hourly' }, { auto_evaluate_limit: 50 }, [],
     ]) {
       const res = await putProfile(u.cookie, bad);
       expect(res.statusCode, JSON.stringify(bad)).toBe(400);
@@ -294,12 +294,14 @@ describe('POST /v1/cron/match', () => {
     expect((await app.inject({ method: 'POST', url: '/v1/cron/match', headers: { 'x-cron-token': 'nope' } })).statusCode).toBe(404);
   });
 
-  it('scores only matching new jobs, without spending AI credits, and is idempotent', async () => {
+  it('scores only matching new jobs for opted-in Pro users, bills bulk credits, and is idempotent', async () => {
     const pro = await signIn('pro');
+    const proOff = await signIn('pro'); // off by default unless auto_evaluate_enabled: true
     const free = await signIn('free'); // background matching is Pro-only
-    const profile = { target_roles: ['engineer'], excludes: ['senior', 'BadCorp'], country: 'IN' };
-    await putProfile(pro.cookie, profile);
-    await putProfile(free.cookie, profile);
+    const base = { target_roles: ['engineer'], excludes: ['senior', 'BadCorp'], country: 'IN' };
+    await putProfile(pro.cookie, { ...base, auto_evaluate_enabled: true });
+    await putProfile(proOff.cookie, base);
+    await putProfile(free.cookie, { ...base, auto_evaluate_enabled: true });
     const hit = await seedJob({ title: 'Software Engineer', country_code: 'IN' });
     await seedJob({ title: 'Platform Engineer', workplace_type: 'remote' }); // no country: not matched to an India profile any more
     await seedJob({ title: 'Senior Engineer', country_code: 'IN' });
@@ -317,22 +319,23 @@ describe('POST /v1/cron/match', () => {
       { user_id: pro.id, job_id: old, score: 80, reason: 'Fits Old Engineer' },
       { user_id: pro.id, job_id: hit, score: 80, reason: 'Fits Software Engineer' },
     ]);
-    expect((await getUsage(pro.id)).creditsUsed).toBe(0);
+    expect((await getUsage(pro.id)).creditsUsed).toBe(2); // 2 jobs -> evaluate_bulk = 2 credits
     const logged = (await pool.query('SELECT feature, credits, status FROM ai_requests WHERE user_id = $1', [pro.id])).rows;
-    expect(logged).toEqual([{ feature: 'background_match', credits: 0, status: 'ok' }]);
+    expect(logged).toEqual([{ feature: 'background_match', credits: 1, status: 'ok' }]);
 
     // A re-run finds nothing new: no model call.
     expect((await runMatch()).json()).toEqual({ users: 1, scored: 0, skipped: 1 });
     expect(geminiCalls).toBe(1);
 
-    // A job that arrives later is picked up on the next run.
+    // A single job that arrives later is picked up on the next run at the 1-job rate (0.5 credits).
     await seedJob({ title: 'Data Engineer', country_code: 'IN' });
     expect((await runMatch()).json()).toEqual({ users: 1, scored: 1, skipped: 0 });
+    expect((await getUsage(pro.id)).creditsUsed).toBe(2.5);
   });
 
   it('uses preferred_cities and work_mode; the prompt has the expected CTC and the posting\'s pay in LPA, not the current CTC', async () => {
     const u = await signIn('pro');
-    await putProfile(u.cookie, { target_roles: ['engineer'], preferred_cities: ['Pune'], work_mode: 'hybrid', expected_ctc_lpa: 40, current_ctc_lpa: 31 });
+    await putProfile(u.cookie, { target_roles: ['engineer'], preferred_cities: ['Pune'], work_mode: 'hybrid', expected_ctc_lpa: 40, current_ctc_lpa: 31, auto_evaluate_enabled: true });
     const pune = await seedJob({
       title: 'Engineer Pune', location: 'Pune, India', workplace_type: 'hybrid',
       structured_metadata: JSON.stringify({ rules: { salary_min: 1800000, salary_max: 2400000, currency: 'INR', salary_period: 'year' } }),
@@ -358,23 +361,21 @@ describe('POST /v1/cron/match', () => {
     expect(prompt).toContain('"pay_lpa":"18-24"');
   });
 
-  it('caps each user at MATCH_MAX_PER_USER per run and MATCH_DAILY_PER_USER per UTC day, credits or not', async () => {
+  it('caps each user at MATCH_MAX_PER_USER per run and auto_evaluate_limit per UTC day, and stops cleanly when out of credits', async () => {
     const u = await signIn('pro');
-    await putProfile(u.cookie, { target_roles: ['engineer'] });
-    for (let i = 0; i < 6; i++) await seedJob({ title: `Engineer ${i}` });
-    await setUsed(u.id, 1000); // no credits left: matching does not need them
+    await putProfile(u.cookie, { target_roles: ['engineer'], auto_evaluate_enabled: true, auto_evaluate_limit: 20 });
+    for (let i = 0; i < 22; i++) await seedJob({ title: `Engineer ${i}` });
 
-    process.env.MATCH_MAX_PER_USER = '3';
-    process.env.MATCH_DAILY_PER_USER = '4';
-    expect((await runMatch()).json()).toEqual({ users: 1, scored: 3, skipped: 0 });
-    expect((await runMatch()).json()).toEqual({ users: 1, scored: 1, skipped: 0 });
+    process.env.MATCH_MAX_PER_USER = '15';
+    expect((await runMatch()).json()).toEqual({ users: 1, scored: 15, skipped: 0 });
+    expect((await runMatch()).json()).toEqual({ users: 1, scored: 5, skipped: 0 });
     expect((await runMatch()).json()).toEqual({ users: 1, scored: 0, skipped: 1 });
-    expect((await getUsage(u.id)).credits.used).toBe(1000);
 
-    // Yesterday's scores do not count against today.
+    // Yesterday's scores do not count against today; when out of credits, stops cleanly without scoring.
     await pool.query(`UPDATE user_job_scores SET scored_at = now() - INTERVAL '25 hours'`);
-    expect((await runMatch()).json()).toEqual({ users: 1, scored: 2, skipped: 0 });
-    expect(Number((await pool.query('SELECT COUNT(*) FROM user_job_scores')).rows[0].count)).toBe(6);
+    await setUsed(u.id, 1000);
+    expect((await runMatch()).json()).toEqual({ users: 1, scored: 0, skipped: 1 });
+    expect(Number((await pool.query('SELECT COUNT(*) FROM user_job_scores')).rows[0].count)).toBe(20);
   });
 
   it('prunes scores older than 90 days', async () => {
@@ -388,7 +389,7 @@ describe('POST /v1/cron/match', () => {
 
   it('refuses a second run while one is in progress', async () => {
     const u = await signIn('pro');
-    await putProfile(u.cookie, { target_roles: ['engineer'] });
+    await putProfile(u.cookie, { target_roles: ['engineer'], auto_evaluate_enabled: true });
     await seedJob();
     geminiDelayMs = 300;
     const a = await cron('match');
@@ -400,17 +401,18 @@ describe('POST /v1/cron/match', () => {
     expect(Number((await pool.query('SELECT COUNT(*) FROM user_job_scores')).rows[0].count)).toBe(1);
   });
 
-  it('scores in batches of 20 and stops when the model fails', async () => {
+  it('scores in batches of 20 and stops cleanly and refunds when the model fails', async () => {
     const u = await signIn('pro');
-    await putProfile(u.cookie, { target_roles: ['engineer'] });
+    await putProfile(u.cookie, { target_roles: ['engineer'], auto_evaluate_enabled: true, auto_evaluate_limit: 40 });
     for (let i = 0; i < 25; i++) await seedJob({ title: `Engineer ${i}` });
     expect((await runMatch()).json()).toEqual({ users: 1, scored: 25, skipped: 0 });
     expect(geminiCalls).toBe(2);
+    expect((await getUsage(u.id)).creditsUsed).toBe(4); // 2 bulk batches x 2 credits
 
     await seedJob({ title: 'Engineer late' });
     geminiDown = true;
     expect((await runMatch()).json()).toEqual({ users: 1, scored: 0, skipped: 1 });
-    expect((await getUsage(u.id)).creditsUsed).toBe(0);
+    expect((await getUsage(u.id)).creditsUsed).toBe(4);
   });
 });
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chipsFromParams, removeChip } from '../src/lib/searchFilters.ts';
+import { FILTER_KEYS, chipsFromParams, filtersToParams, removeChip } from '../src/lib/searchFilters.ts';
 import { appliedFilters } from '../src/lib/appliedFilters.ts';
 
 test('chipsFromParams returns one chip per seniority value with human labels', () => {
@@ -122,3 +122,28 @@ test('appliedFilters integrates with multi-value sector chips', () => {
   assert.equal(withoutGov.get('sector'), 'banking');
 });
 
+
+test('FILTER_KEYS includes skills right before must_skills and filtersToParams preserves skills', () => {
+  const idxSkills = FILTER_KEYS.indexOf('skills');
+  const idxMust = FILTER_KEYS.indexOf('must_skills');
+  assert.ok(idxSkills >= 0 && idxSkills === idxMust - 1);
+  assert.deepEqual(filtersToParams({ skills: ['java', 'spring boot'], cities: ['Pune'] }), {
+    cities: 'Pune',
+    skills: 'java,spring boot',
+  });
+});
+
+test('chipsFromParams and removeChip handle skills separately from must_skills', () => {
+  let sp = new URLSearchParams('skills=java,react&must_skills=sql');
+  assert.deepEqual(chipsFromParams(sp), [
+    { keys: 'skills:java', label: 'java' },
+    { keys: 'skills:react', label: 'react' },
+    { keys: 'must_skills:sql', label: 'Must have sql' },
+  ]);
+  sp = removeChip(sp, 'skills:java');
+  assert.equal(sp.get('skills'), 'react');
+  assert.equal(sp.get('must_skills'), 'sql');
+  sp = removeChip(sp, 'skills:react');
+  assert.equal(sp.has('skills'), false);
+  assert.equal(sp.get('must_skills'), 'sql');
+});

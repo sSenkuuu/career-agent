@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Check, CheckCheck, X } from 'lucide-react';
+import { Bell, Check, CheckCheck, Trash2, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications, usePushKey, useUnreadNotifications } from '../lib/saas/hooks';
 import { currentSubscription, enablePush, pushSupported } from '../lib/push';
 import { useToast } from './ui/toast';
 import { saas, type AppNotification } from '../lib/saas/client';
-import { KIND_LABEL, linkTarget, markedRead, timeAgo, unreadIn } from '../lib/notifications';
+import { isBroadcast, KIND_LABEL, linkTarget, markedRead, timeAgo, unreadIn } from '../lib/notifications';
 import { cn } from '../lib/utils';
 import { IconButton } from './ui/icon-button';
 import { Popover } from './ui/popover';
@@ -59,6 +59,11 @@ export function NotificationBell() {
     if (items) sync(items.map((n) => ({ ...n, viewed_at: n.viewed_at ?? new Date().toISOString() })));
     saas().markAllNotificationsRead().catch(() => { void list.mutate(); void count.mutate(); });
   };
+  const clearAll = () => {
+    if (!items?.length) return;
+    sync([]);
+    saas().clearNotifications().catch(() => { void list.mutate(); void count.mutate(); });
+  };
   const shown = count.data.unread;
 
   return (
@@ -88,14 +93,24 @@ export function NotificationBell() {
         <section aria-label="Notifications">
           <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
             <h2 className="text-sm font-medium text-foreground">Notifications</h2>
-            <button
-              type="button"
-              onClick={readAll}
-              disabled={unread === 0}
-              className="inline-flex items-center gap-1.5 rounded-xs px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-            >
-              <CheckCheck aria-hidden="true" className="size-3.5" /> Mark all read
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={readAll}
+                disabled={unread === 0}
+                className="inline-flex items-center gap-1.5 rounded-xs px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+              >
+                <CheckCheck aria-hidden="true" className="size-3.5" /> Mark all read
+              </button>
+              <button
+                type="button"
+                onClick={clearAll}
+                disabled={!items?.length}
+                className="inline-flex items-center gap-1.5 rounded-xs px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+              >
+                <Trash2 aria-hidden="true" className="size-3.5" /> Clear all
+              </button>
+            </div>
           </header>
           {canOfferPush && (
             <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs">
@@ -152,7 +167,13 @@ export function NotificationBell() {
             ) : (
               <ul className="divide-y divide-border">
                 {items.map((n) => (
-                  <li key={n.id} className={cn('flex items-start gap-1 pr-2', !n.viewed_at && 'bg-muted/50')}>
+                  <li
+                    key={n.id}
+                    className={cn(
+                      'flex items-start gap-1 pr-2',
+                      !n.viewed_at && (isBroadcast(n) ? 'border-l-2 border-l-primary bg-tint-blue/50' : 'bg-muted/50')
+                    )}
+                  >
                     <button type="button" onClick={() => openItem(n)} className="min-w-0 flex-1 px-4 py-3 text-left focus-visible:bg-muted focus-visible:outline-none hover:bg-muted">
                       <span className="flex items-center gap-2 text-xs text-muted-foreground">
                         {!n.viewed_at && <span aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-foreground" />}

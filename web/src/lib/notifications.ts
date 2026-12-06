@@ -26,3 +26,19 @@ export function timeAgo(iso: string, now = Date.now()): string {
   if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
   return new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
 }
+
+export const isBroadcast = (n: AppNotification) => n.kind === 'platform' || Boolean(n.broadcast);
+
+/** Latest unread admin broadcast, skipping any ids dismissed locally while the API catches up. */
+export function latestUnreadBroadcast(list: AppNotification[], dismissedIds: Iterable<string> = []): AppNotification | null {
+  const hidden = new Set(dismissedIds);
+  let latest: AppNotification | null = null;
+  for (const n of list) {
+    if (!isBroadcast(n) || n.viewed_at || hidden.has(n.id)) continue;
+    if (!latest) { latest = n; continue; }
+    const a = Date.parse(n.created_at);
+    const b = Date.parse(latest.created_at);
+    if (!Number.isNaN(a) && !Number.isNaN(b) ? a > b : n.created_at > latest.created_at) latest = n;
+  }
+  return latest;
+}

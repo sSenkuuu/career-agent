@@ -23,4 +23,26 @@ describe('prompts', () => {
     expect(p).toMatch(/start every rewritten bullet with a strong past-tense action verb/);
     expect(p).toMatch(/summary is under 80 words/);
   });
+
+  it('tailorPrompt reflects mode=full and add_skills, and chatPrompt includes profile context', () => {
+    const fullP = ai.tailorPrompt({
+      job: { title: 'Backend Engineer' },
+      outline: { summary: 'Eng', skills: ['Java'], groups: [] },
+      options: { mode: 'full', add_skills: ['Kafka', 'Go'] },
+    });
+    expect(fullP).toContain('ALIGN FULLY');
+    expect(fullP).toContain('rewrite EVERY relevant bullet');
+    expect(fullP).toContain('Kafka');
+    expect(fullP).toContain('Go');
+
+    const chatP = ai.chatPrompt({
+      job: { title: 'Backend Engineer' },
+      outline: { summary: 'Eng', skills: ['Java'], groups: [] },
+      messages: [{ role: 'user', content: 'improve it' }],
+      profile: { headline: 'Senior Java Engineer', skills: ['Java', 'Kafka'] },
+    });
+    expect(chatP).toContain('Candidate profile');
+    expect(chatP).toContain('Senior Java Engineer');
+  });
+
 });

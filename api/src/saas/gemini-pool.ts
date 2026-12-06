@@ -15,9 +15,9 @@ import { redis } from '../redis';
  *   GEMINI_API_KEYS_ANSWER / GEMINI_API_KEY_ANSWER   keys for the answer chain; unset: the default keys.
  *   GEMINI_MODELS_ANSWER   the answer chain (draft-answer, autofill-map); unset: DEFAULT_ANSWER_MODELS. The default
  *                     chain follows it as the fallback.
- *   GEMINI_MODELS_<FEATURE>   optional per-feature chain (EVALUATE, DRAFT, TAILOR, IMPORT, AUTOFILL, ANSWER, CHAT) to A/B one
- *                     feature; unset: the feature's chain above (EVALUATE/DRAFT/TAILOR/IMPORT: GEMINI_MODELS;
- *                     AUTOFILL/ANSWER: GEMINI_MODELS_ANSWER; CHAT: only the Gemma models of GEMINI_MODELS then GEMINI_MODELS_ANSWER). Slots of different chains share Redis exhaustion by key+model.
+ *   GEMINI_MODELS_<FEATURE>   optional per-feature chain (EVALUATE, DRAFT, TAILOR, IMPORT, AUTOFILL, ANSWER, CHAT, PARSE) to A/B one
+ *                     feature; unset: the feature's chain above (EVALUATE/DRAFT/TAILOR/IMPORT/CHAT: GEMINI_MODELS;
+ *                     PARSE: GEMINI_MODELS then gemma-4-26b-a4b-it fallback; AUTOFILL/ANSWER: GEMINI_MODELS_ANSWER). Slots of different chains share Redis exhaustion by key+model.
  *
  * Picking: the first model in the chain with a live slot, round-robin across that model's keys. On a 429 the slot
  * cools down for Retry-After (header or the body's RetryInfo, default 20 s); a per-day quota ("PerDay" in the body)
@@ -34,7 +34,7 @@ const DEFAULT_COOLDOWN_S = 20;
 
 export type Chain = 'default' | 'answer';
 /** A feature name for a per-feature override (GEMINI_MODELS_<FEATURE>); it still belongs to one of the two chains. */
-export type ModelFeature = 'evaluate' | 'draft' | 'tailor' | 'import' | 'autofill' | 'answer' | 'chat';
+export type ModelFeature = 'evaluate' | 'draft' | 'tailor' | 'import' | 'autofill' | 'answer' | 'chat' | 'parse';
 /** attempts / trail (e.g. 'gemma-4-26b-a4b-it:timeout,gemini-3.5-flash-lite:ok') / sizes only: the log row never holds content. */
 export interface CallInfo { attempts: number; trail: string; inputChars: number; outputChars: number; thoughtTokens: number }
 export interface GeminiResult extends CallInfo { text: string; model: string; tokensIn: number; tokensOut: number; keyIndex: number }
@@ -45,12 +45,12 @@ export class AiUnavailable extends Error { info?: Partial<CallInfo> & { code: st
 export class UpstreamFailed extends Error { info?: Partial<CallInfo> & { code: string } }
 
 /**
- * Time limits. Per attempt (a slow model must not eat the whole request): GEMINI_TIMEOUT_MS_<FEATURE>, else 25 s for
- * evaluate/draft/answer/autofill and 45 s for tailor/import, else the old global GEMINI_TIMEOUT_MS, else 75 s. Per request:
+ * Time limits. Per attempt (a slow model must not eat the whole request): GEMINI_TIMEOUT_MS_<FEATURE>, else 15 s for
+ * parse, 25 s for evaluate/draft/answer/autofill/chat and 45 s for tailor/import, else the old global GEMINI_TIMEOUT_MS, else 75 s. Per request:
  * GEMINI_DEADLINE_MS (85 s, under Cloudflare's 100 s cut); each attempt gets min(its timeout, time left), and under
  * MIN_ATTEMPT_MS left no new attempt starts.
  */
-const FEATURE_TIMEOUT_MS: Record<ModelFeature, number> = { evaluate: 25_000, draft: 25_000, answer: 25_000, autofill: 25_000, tailor: 45_000, import: 45_000, chat: 25_000 };
+const FEATURE_TIMEOUT_MS: Record<ModelFeature, number> = { evaluate: 25_000, draft: 25_000, answer: 25_000, autofill: 25_000, tailor: 45_000, import: 45_000, chat: 25_000, parse: 15_000 };
 const MIN_ATTEMPT_MS = 5_000;
 const envNum = (name: string, dflt: number) => Number(process.env[name]) || dflt;
 export const attemptTimeoutMs = (feature?: ModelFeature) =>
@@ -106,12 +106,10 @@ export const geminiKeys = (chain: Chain = 'default') => {
 export const geminiModels = (chain: Chain = 'default', feature?: ModelFeature) => {
   const own = feature ? list(`GEMINI_MODELS_${feature.toUpperCase()}`) : [];
   if (own.length) return own;
-  const base = chain === 'answer' ? first(list('GEMINI_MODELS_ANSWER'), DEFAULT_ANSWER_MODELS) : first(list('GEMINI_MODELS'), DEFAULT_MODELS);
-  // Resume chat is free to the user, so it runs on Gemma only (owner's choice, no paid model): the Gemma models of the
-  // default chain, then those of the answer chain as the fallback (gemma-4-26b, then gemma-4-31b by default).
-  if (feature !== 'chat') return base;
-  const gemma = [...base, ...first(list('GEMINI_MODELS_ANSWER'), DEFAULT_ANSWER_MODELS)].filter((m) => /^gemma/.test(m));
-  return [...new Set(gemma.length ? gemma : DEFAULT_ANSWER_MODELS)];
+  if (feature === 'parse') {
+    return [...new Set([...first(list('GEMINI_MODELS'), DEFAULT_MODELS), 'gemma-4-26b-a4b-it'])];
+  }
+  return chain === 'answer' ? first(list('GEMINI_MODELS_ANSWER'), DEFAULT_ANSWER_MODELS) : first(list('GEMINI_MODELS'), DEFAULT_MODELS);
 };
 
 /**

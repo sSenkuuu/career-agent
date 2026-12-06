@@ -25,7 +25,7 @@ test('credit copy: the API number replaces the plan default; what a credit buys'
   assert.ok(planFeatures(planById('plus')).includes('No instant alerts')); // a Plus pass bought earlier
   assert.ok(planFeatures(planById('pro')).includes('Instant alerts on new job matches'));
   assert.ok(planFeatures(planById('basic')).includes('200 AI credits a month'));
-  assert.equal(creditBuys(), '2 job evaluations · 2 drafts · 3 per tailored resume · 4 extension answers');
+  assert.equal(creditBuys(), '2 job evaluations · 2 drafts · 2 per tailored resume · 4 extension answers');
   assert.equal(creditBuys({ answer: 0.5, tailor: 3 }), '2 job evaluations · 2 drafts · 3 per tailored resume · 2 extension answers');
 });
 

@@ -11,7 +11,8 @@ import { filtersFromParams, companyTierCond } from '../search/nlquery';
 import { escapeLike, INDIA_PLACE_SQL_RE, locationPattern, secretEquals } from '../app';
 import { countryProfile, ensureCountryRank, ensureRank, inScope, readRankState, statusBody, type RankState } from './rank-store';
 import { evaluateJobs, geminiClient, payLpa, storeScores, type Job, type ModelClient } from './ai';
-import { accountFor, entitlementsFor, type Account } from './credits';
+import { accountFor, entitlementsFor, leftQuarters, quarters, type Account } from './credits';
+import { getMeiliClient, isMeiliEnabled } from '../meili';
 import { aiPaused } from './caps';
 import { diversify } from './diversify';
 import { GROUP_KEY, JOB_FLAG_COLUMNS, withGroupInfo } from '../groups';
@@ -155,6 +156,7 @@ export interface Candidate extends Job, MatchResult {
 /** GET /v1/matches/candidates' extra filters, all optional (validated by the route). */
 export interface CandidateFilters {
   q?: string; company?: string; country?: string; workplace_type?: string; posted_within_days?: number;
+  skills?: string[];
   /** Also jobs the seeder hid (hidden_reason: staffing, scam, junk, ghost). */
   include_hidden?: boolean;
   /** Canonical city names (as GET /v1/jobs?cities=); a job matches any, by its `cities`, else its location text. */
@@ -184,6 +186,11 @@ export function extraFilterSql(f: CandidateFilters, next: (v: unknown) => string
   if (seniorities.length) w += ` AND j.seniority = ANY(${next(seniorities)}::text[])`;
   const categories = toList(f.job_category);
   if (categories.length) w += ` AND j.job_category = ANY(${next(categories)}::text[])`;
+  if (f.skills?.length) {
+    const sk = next(f.skills);
+    const tsOr = f.skills.map((s) => `j.search_tsv @@ phraseto_tsquery('english', ${next(s)})`).join(' OR ');
+    w += ` AND (j.skills && ${sk}::text[] OR (cardinality(coalesce(j.skills, '{}')) = 0 AND (${tsOr})))`;
+  }
   const tierSql = companyTierCond('j.company', f.company_type?.length ? next(f.company_type) : '', f.industry?.length ? next(f.industry) : '');
   if (tierSql) w += ` AND ${tierSql}`;
   return w;
@@ -271,13 +278,20 @@ export async function stage1(
   if (f.workplace_type) where += ` AND j.workplace_type = ${next(f.workplace_type)}`;
   if (!f.include_hidden) where += ` AND j.hidden_reason IS NULL`;
   if (f.posted_within_days) where += ` AND COALESCE(j.posted_at, j.created_at) >= now() - (INTERVAL '1 day' * ${next(f.posted_within_days)}::int)`;
-  // Free text: a websearch query on search_tsv, or title/company ILIKE when it parses to nothing (only stop words, symbols).
+  // Free text: try Meilisearch first for speed; on miss/truncation/error fall back to Postgres websearch_to_tsquery / ILIKE.
   let search: string | null = null, searchClause = '';
+  let meiliIds: string[] | null = null;
   const q = f.q?.trim();
   if (q) {
-    const { rows } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
-    if (rows[0].n > 0) { search = q; searchClause = ` AND j.search_tsv @@ websearch_to_tsquery('english', ${next(q)})`; where += searchClause; }
-    else where += ` AND (j.title ILIKE ${next(`%${escapeLike(q)}%`)} OR j.company ILIKE $${params.length})`;
+    meiliIds = await meiliIdsForQuery(q, f.country ?? p.country, log);
+    if (meiliIds !== null) {
+      if (meiliIds.length === 0) return { mode: 'keyword', jobs: [], has_more: false, below_min: [], hidden_below_min: 0 };
+      where += ` AND j.id = ANY(${next(meiliIds)}::uuid[])`;
+    } else {
+      const { rows } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
+      if (rows[0].n > 0) { search = q; searchClause = ` AND j.search_tsv @@ websearch_to_tsquery('english', ${next(q)})`; where += searchClause; }
+      else where += ` AND (j.title ILIKE ${next(`%${escapeLike(q)}%`)} OR j.company ILIKE $${params.length})`;
+    }
   }
   // The list (minScore set) never returns descriptions and scores on skills when a job has them: reading ~600 whole
   // descriptions and metadata blobs out of TOAST was most of For you's seconds on a small server. The cron still needs the text.
@@ -296,12 +310,26 @@ export async function stage1(
   const parts = skillParts(p.skills).slice(0, KEYWORD_TERMS);
   const spellings = skillSpellings(parts);
   const titleQuery = keywordQuery([...p.target_roles, ...parts]);
-  const hasKeyword = Boolean(search || spellings.length || titleQuery);
+  const hasKeyword = Boolean(meiliIds || search || spellings.length || titleQuery);
 
   const keyword = async (): Promise<any[]> => {
     if (!hasKeyword) return [];
     const kp = [...params];
     const nextK = (v: unknown) => `$${kp.push(v)}`;
+    if (meiliIds) {
+      const mArr = nextK(meiliIds);
+      const { rows } = await withStage('stage1.keyword_meili', pool.query(
+        `WITH top AS (
+           SELECT j.id, ord FROM unnest(${mArr}::uuid[]) WITH ORDINALITY AS m(id, ord)
+           JOIN jobs j ON j.id = m.id
+           LEFT JOIN user_job_scores s ON s.user_id = $1 AND s.job_id = j.id
+           WHERE ${where}
+           ORDER BY ord LIMIT ${nextK(fetch)}
+         )
+         ${select} ${from} JOIN top ON top.id = j.id ORDER BY top.ord`, kp
+      ));
+      return rows;
+    }
     if (search) {
       // f.q is a real query, selective enough to rank its matches by ts_rank_cd: the KEYWORD_POOL newest, ids only, then
       // only the `fetch` winners read in full (0b74984: 3.8 s -> 0.96 s warm on prod).
@@ -350,7 +378,7 @@ export async function stage1(
     return rows;
   };
   const vector = async (): Promise<any[] | null> => {
-    if (!vec || search) return null; // a typed query is a literal filter: the keyword path answers it, the vector only scores its rows
+    if (!vec || search || meiliIds) return null; // a typed query is a literal filter: the keyword path answers it, the vector only scores its rows
     const vFetch = Math.min(Math.max(fetch, VECTOR_FETCH), 400);
     const vp = [...params, vec, vFetch];
     const qv = `$${vp.length - 1}`;
@@ -391,7 +419,7 @@ export async function stage1(
   if (minScore !== undefined) {
     const gs = await groupScores(userId, [...new Set(ranked.filter((c) => c.score == null).map((c) => c.gk))]);
     for (const c of ranked) if (c.score == null) { const g = gs.get(c.gk); if (g) { c.score = g.score; c.verdict = g.verdict; } }
-    ranked.sort((a, b) => shown(b) - shown(a) || b.match - a.match || (b.similarity ?? 0) - (a.similarity ?? 0));
+    ranked.sort((a, b) => ((b.score != null ? 1 : 0) - (a.score != null ? 1 : 0)) || shown(b) - shown(a) || b.match - a.match || (b.similarity ?? 0) - (a.similarity ?? 0));
   } else ranked.sort((a, b) => b.match - a.match || (b.similarity ?? 0) - (a.similarity ?? 0));
   // One place per group, the best-ranked member, before the cut and the per-company cap: a group never takes several slots.
   const seenGroups = new Set<string>();
@@ -513,25 +541,33 @@ type Alert = { userId: string; jobIds: string[] };
 async function matchUser(
   model: ModelClient, userId: string, account: Account, profile: Profile, log: FastifyBaseLogger, alerts: Alert[]
 ): Promise<number> {
+  if (profile?.auto_evaluate_enabled !== true) return 0;
   const pro = entitlementsFor(account.plan).includes('ai_evaluate');
   if (!pro && !matchAllUsers()) return 0;
-  // Stage 2 scores the best stage2N() of stage 1's stage1K(), within the run and daily allowances.
-  const budget = Math.min(maxPerUser(), stage2N(), (pro ? dailyPerUser() : dailyFree()) - (await scoredToday(userId)));
+  const rawCap = profile.auto_evaluate_limit;
+  const userCap = rawCap === 20 || rawCap === 40 || rawCap === 60 || rawCap === 100 ? rawCap : 20;
+  const stage2Cap = process.env.MATCH_STAGE2_N ? stage2N() : Infinity;
+  // Stage 2 scores up to the user's opted-in daily cap, bounded by the per-run cap.
+  const budget = Math.min(maxPerUser(), stage2Cap, userCap - (await scoredToday(userId)));
   if (budget <= 0) return 0;
+  if ((await leftQuarters(userId, account)) < quarters('evaluate', 1)) return 0;
   const jobs: Job[] = (await stage1(userId, profile, { limit: stage1K(), unscored: true, background: true }, log)).jobs.slice(0, budget)
     .map(({ id, title, company, location, description, pay_lpa }) => ({ id, title, company, location, description, pay_lpa }));
+  if (!jobs.length) return 0;
   // The model sees what describes the candidate: not the digest, push and location settings, and of pay only the
   // expected CTC, which the rubric compares with a posting's stated pay (evaluatePrompt drops the current CTC).
   const {
-    min_score: _m, digest_enabled: _d, digest_frequency: _f, digest_weekday: _w, push_enabled: _p, telegram_instant: _t, open_to: _o, ...candidate
+    min_score: _m, digest_enabled: _d, digest_frequency: _f, digest_weekday: _w, push_enabled: _p, telegram_instant: _t,
+    alert_frequency: _af, auto_evaluate_enabled: _ae, auto_evaluate_limit: _al, open_to: _o, ...candidate
   } = profile;
   const stored: { job_id: string; score: number }[] = [];
   for (let i = 0; i < jobs.length; i += BATCH) {
-    // The cron is never a paid manual action: it stops once the global AI budget is spent.
     if (await aiPaused(false, log)) break;
-    // Unbilled: the allowance above is counted from stored scores, so a failed store costs the user nothing.
-    const out = await evaluateJobs(model, { userId, account }, candidate, jobs.slice(i, i + BATCH), log, false);
-    if (!out.ok) break; // the model is down: the rest waits for the next run
+    const batch = jobs.slice(i, i + BATCH);
+    const neededQ = quarters(batch.length >= 2 ? 'evaluate_bulk' : 'evaluate', 1);
+    if ((await leftQuarters(userId, account)) < neededQ) break;
+    const out = await evaluateJobs(model, { userId, account }, candidate, batch, log, true, 'background_match');
+    if (!out.ok) break; // out of credits or model is down: stop cleanly without error
     stored.push(...(await storeScores(userId, out.parsed, 'match')));
   }
   const minScore = profile.min_score ?? DEFAULT_MIN_SCORE;
@@ -562,6 +598,7 @@ export async function runMatching(model: ModelClient, log: FastifyBaseLogger) {
   const { rows } = await pool.query(
     `SELECT p.user_id, p.profile FROM user_profiles p JOIN users u ON u.id = p.user_id
      WHERE u.deleted_at IS NULL
+       AND p.profile->>'auto_evaluate_enabled' = 'true'
        AND (${matchAllUsers() ? 'true' : 'false'} OR EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = p.user_id AND s.status <> 'created'))
      ORDER BY EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = p.user_id AND s.status <> 'created') DESC, p.updated_at`
   );
@@ -571,6 +608,7 @@ export async function runMatching(model: ModelClient, log: FastifyBaseLogger) {
   await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
     for (let row = queue.shift(); row; row = queue.shift()) {
       try {
+        if (row.profile?.auto_evaluate_enabled !== true) continue;
         // Free or lapsed accounts are not counted at all: background matching is Pro-only (or MATCH_ALL_USERS).
         const account = await accountFor(row.user_id);
         if (account.plan !== 'pro' && !matchAllUsers()) continue;
@@ -631,7 +669,7 @@ export const tierSql = (company: string) =>
   `COALESCE((SELECT CASE t.tier WHEN 'product' THEN ${TIER_BOOST.product} WHEN 'mnc' THEN ${TIER_BOOST.mnc} WHEN 'service' THEN ${TIER_BOOST.service} ELSE 0 END FROM company_tier t WHERE t.company_key = lower(btrim(${company}))), 0)`;
 
 /** Part of the cache key: bump when the body's order or shape changes, so lists cached by an older build are not served. v2: ordered by the shown score, cut at min_score. */
-const CANDIDATES_VERSION = 9; // 9: score curve knee 70, ceiling 85 (8: steeper stale penalty (7: company-type boost in the Best match order (6: experience-fit penalty, scores spread below 100, duplicates collapsed, company display names (5: Best match order weighted by posting age (4: total in the stored list's body (3: group fields, seeder flags, hidden jobs left out))))))
+const CANDIDATES_VERSION = 10; // 9: score curve knee 70, ceiling 85 (8: steeper stale penalty (7: company-type boost in the Best match order (6: experience-fit penalty, scores spread below 100, duplicates collapsed, company display names (5: Best match order weighted by posting age (4: total in the stored list's body (3: group fields, seeder flags, hidden jobs left out))))))
 // Concurrent identical requests in this process share one computation (single-flight); settled entries are deleted, so errors are never cached.
 const candidatesInflight = new Map<string, Promise<unknown>>();
 export const candVersionKey = (userId: string) => `cand:ver:${userId}`;
@@ -673,6 +711,14 @@ export function parseCandidateFilters(raw: Record<string, unknown>): CandidateFi
   if (x.industry) filters.industry = x.industry;
   if (x.job_category) filters.job_category = Array.isArray(x.job_category) ? x.job_category : [x.job_category];
   for (const k of ['yoe_min', 'yoe_max'] as const) if (x[k] !== undefined) (filters as any)[k] = x[k];
+  const rawSkills = (raw as Record<string, unknown>)?.skills;
+  const skillsText = Array.isArray(rawSkills)
+    ? rawSkills.filter((s): s is string => typeof s === 'string').join(',')
+    : q.skills;
+  if (skillsText) {
+    const skills = [...new Set(skillsText.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
+    if (skills.length) filters.skills = skills;
+  }
   if (q.sort === 'newest' || q.sort === 'ai') filters.sort = q.sort;
   // evaluated=1 is the same filter under the name the UI uses ("AI reviewed"): only jobs with a stored AI score.
   if (q.ai_only === '1' || q.evaluated === '1') filters.ai_only = true;
@@ -801,6 +847,27 @@ export const clearCandidatesMemoryCache = () => candShortCache.clear();
  * cap; ordered by the shown score, then the stored estimate, similarity, posting date, id (compareCandidates' order).
  * Returns the page's job ids and their stored similarity (limit + 1 rows are read to know has_more).
  */
+const MEILI_ID_LIMIT = 5000;
+/** Fast candidate ID lookup via Meilisearch when enabled; returns null on miss/truncation/error so Postgres search_tsv handles it. */
+async function meiliIdsForQuery(q: string, country?: string, log?: FastifyBaseLogger): Promise<string[] | null> {
+  if (!isMeiliEnabled()) return null;
+  try {
+    const client = getMeiliClient();
+    const world = Boolean(country && country !== 'IN');
+    const index = world ? (process.env.MEILI_WORLD_INDEX || 'jobs') : client.index;
+    const res = await client.search<{ id: string }>(index, {
+      q,
+      limit: MEILI_ID_LIMIT,
+      attributesToRetrieve: ['id'],
+    });
+    if (res.hits.length >= MEILI_ID_LIMIT) return null;
+    return res.hits.map((h) => h.id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+  } catch (err) {
+    log?.warn({ err: (err as Error)?.message }, 'Meilisearch query failed in matching; falling back to Postgres');
+    return null;
+  }
+}
+
 export async function rankedPage(
   userId: string, p: Profile, f: CandidateFilters, offset: number, limit: number, version: number
 ): Promise<{ ids: string[]; sims: Map<string, number>; has_more: boolean; total: number | null }> {
@@ -817,9 +884,15 @@ export async function rankedPage(
   if (f.posted_within_days) where += ` AND COALESCE(j.posted_at, j.created_at) >= now() - (INTERVAL '1 day' * ${next(f.posted_within_days)}::int)`;
   const q = f.q?.trim();
   if (q) {
-    const { rows } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
-    if (rows[0].n > 0) where += ` AND j.search_tsv @@ websearch_to_tsquery('english', ${next(q)})`;
-    else where += ` AND (j.title ILIKE ${next(`%${escapeLike(q)}%`)} OR j.company ILIKE $${params.length})`;
+    const meili = await meiliIdsForQuery(q, f.country ?? p.country);
+    if (meili) {
+      if (meili.length === 0) return { ids: [], sims: new Map(), has_more: false, total: 0 };
+      where += ` AND j.id = ANY(${next(meili)}::uuid[])`;
+    } else {
+      const { rows } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
+      if (rows[0].n > 0) where += ` AND j.search_tsv @@ websearch_to_tsquery('english', ${next(q)})`;
+      else where += ` AND (j.title ILIKE ${next(`%${escapeLike(q)}%`)} OR j.company ILIKE $${params.length})`;
+    }
   }
   const cols = `j.id, ${GROUP_KEY('j.')} AS gk, COALESCE(j.posted_at, j.created_at) AS posted, ${tierSql('j.company')} AS tier`;
   const { rows } = await pool.query(
@@ -839,7 +912,7 @@ export async function rankedPage(
        SELECT DISTINCT ON (gk) * FROM c WHERE shown IS NOT NULL${f.ai_only ? ' AND ai IS NOT NULL' : ''}
        ORDER BY gk, shown DESC, est DESC NULLS LAST, sim DESC NULLS LAST, posted DESC, id
      )
-     SELECT id, sim, count(*) OVER ()::int AS n FROM best ORDER BY ${f.sort === 'newest' ? 'posted DESC, shown DESC,' : f.sort === 'ai' ? 'ai DESC NULLS LAST, shown DESC,' : `shown + ${freshnessSql('posted')} + tier DESC, shown DESC,`} est DESC NULLS LAST, sim DESC NULLS LAST, posted DESC, id
+     SELECT id, sim, count(*) OVER ()::int AS n FROM best ORDER BY ${f.sort === 'newest' ? 'posted DESC, shown DESC,' : f.sort === 'ai' ? 'ai DESC NULLS LAST, shown DESC,' : `(ai IS NOT NULL) DESC, shown + ${freshnessSql('posted')} + tier DESC, shown DESC,`} est DESC NULLS LAST, sim DESC NULLS LAST, posted DESC, id
      OFFSET ${next(offset)} LIMIT ${next(limit + 1)}`, params
   );
   const page = rows.slice(0, limit);

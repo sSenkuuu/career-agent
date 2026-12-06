@@ -310,3 +310,20 @@ describe('linkedin_note limit', () => {
     expect(cappedWord).toMatch(/word…$/);
   });
 });
+
+describe('enriched autofill and answer prompts', () => {
+  it('autofillPrompt covers ATS patterns, shapes, and saved slugs', () => {
+    const p = ai.autofillPrompt([{ label: 'Total Years of Experience', type: 'number' }]);
+    expect(p).toContain('Workday');
+    expect(p).toContain('saved:<slug>');
+    expect(p).toMatch(/notice period.*= noticeDays/);
+  });
+  it('draftAnswerPrompt and answerFormPrompt cover deriving YOE/HR fields and open answers', () => {
+    const da = ai.draftAnswerPrompt({ question: 'Why us?', job: { title: 'SWE', company: 'Acme' }, maxWords: 120, profile: {}, resume: '' });
+    expect(da).toContain('calculate it from the work history dates');
+    expect(da).toContain('Why this company?');
+    const af = ai.answerFormPrompt({ questions: [{ n: 1, q: 'Why Acme?' }], job: { title: 'SWE', company: 'Acme' }, profile: {}, resume: '' });
+    expect(af).toContain('MUST be copied verbatim');
+    expect(af).toContain('ONLY output "?"');
+  });
+});

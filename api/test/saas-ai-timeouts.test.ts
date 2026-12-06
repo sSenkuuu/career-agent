@@ -43,6 +43,7 @@ describe('AI call timeouts', () => {
   it('has per-feature defaults, env overrides and the old global as fallback', () => {
     expect(attemptTimeoutMs('evaluate')).toBe(25_000);
     expect(attemptTimeoutMs('tailor')).toBe(45_000);
+    expect(attemptTimeoutMs('parse')).toBe(15_000);
     process.env.GEMINI_TIMEOUT_MS_EVALUATE = '9000';
     expect(attemptTimeoutMs('evaluate')).toBe(9000);
     expect(attemptTimeoutMs()).toBe(75_000);

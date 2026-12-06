@@ -208,4 +208,12 @@ describe('Gemini slot pool', () => {
     await generateOnPool('p', 10, 'answer', fakeFetch, undefined, 'answer');
     expect(calls.slice(2).map((c) => c.model)).toEqual(['gemini-3.1-flash-lite', DEFAULT_ANSWER_MODELS[0]]);
   });
+
+  it('parse feature uses DEFAULT_MODELS then gemma-4-26b-a4b-it fallback when GEMINI_MODELS_PARSE is unset', async () => {
+    process.env.GEMINI_API_KEY = 'k';
+    reply = (_k, model) => (model.startsWith('gemini-') ? quota429(true) : undefined);
+    const r = await generateOnPool('p', 10, 'default', fakeFetch, undefined, 'parse');
+    expect(calls.map((c) => c.model)).toEqual([...DEFAULT_MODELS, 'gemma-4-26b-a4b-it']);
+    expect(r.model).toBe('gemma-4-26b-a4b-it');
+  });
 });

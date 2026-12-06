@@ -59,12 +59,12 @@ export interface SaasClient {
   /** One application question, answered from the account's stored profile and primary resume. Counts against the AI answers allowance on APIs that have one. */
   draftAnswer(input: { question: string; job: { title: string; company: string; excerpt?: string } }): Promise<DraftAnswer>;
   /**
-   * 3 credits. A tailored copy of a base resume, which is never changed: `resume_id` (a stored one), `tex`, `base`, or
+   * 2 credits. A tailored copy of a base resume, which is never changed: `resume_id` (a stored one), `tex`, `base`, or
    * the profile. An API without it answers 404 with no code; the Drafts page then says tailoring is coming soon.
    */
   tailor(input: TailorInput, onStage?: (message: string) => void): Promise<TailorResult>;
   /**
-   * Free (the tailor paid for it). One chat turn on a tailored draft: the draft as it now stands in, the edited draft out.
+   * 1 credit per edit. One chat turn on a tailored draft: the draft as it now stands in, the edited draft out.
    * 403 draft_token_invalid (expired, other job or user) and 429 chat_limit (turns used up): tailor again.
    */
   /** Streams progress (`onStage`) like tailor; an older API answers with one JSON body. */
@@ -101,6 +101,7 @@ export interface SaasClient {
   /** `clicked` also counts as viewed. 404 when the notification is not this user's. */
   markNotification(id: string, as: 'viewed' | 'clicked'): Promise<void>;
   markAllNotificationsRead(): Promise<void>;
+  clearNotifications(): Promise<void>;
   listCandidates(input?: number | CandidateQuery): Promise<CandidatesResponse>;
   /** Pro only. Starts on-demand full-set exact ranking across all jobs passing filters. 403 upgrade_required, 409 conflict, 429 daily_limit / builder_busy. */
   rankAll(filters?: Record<string, unknown>): Promise<RankAllStatus>;
@@ -236,6 +237,8 @@ export interface ResumeChatResult {
   rejected: string[];
   warnings: TailorWarning[];
   turns_left: number;
+  credits?: number;
+  creditsLeft?: number;
 }
 /** A generated file kept for the plan's retention (5 free / 30 Pro, 90 days). */
 export interface StoredDocument {
@@ -287,6 +290,12 @@ export interface ServerProfile {
   push_enabled?: boolean;
   /** One Telegram message per new match (Pro, Telegram linked); on unless false. An older API drops it. */
   telegram_instant?: boolean;
+  /** How often new match alerts are sent (`instant` | `6h` | `daily` | `off`). Unset behaves as `instant`. */
+  alert_frequency?: 'instant' | '6h' | 'daily' | 'off';
+  /** Opt-in background AI evaluation; off by default. */
+  auto_evaluate_enabled?: boolean;
+  /** Daily cap on background AI evaluations (20 | 40 | 60 | 100). */
+  auto_evaluate_limit?: number;
   open_to?: OpenTo;
   /** Optional resume text trimmed to max 6000 chars feeding profile embedding for job matching; an older API drops it. */
   resume_text?: string;
@@ -308,7 +317,7 @@ export interface Candidate extends Estimate { job: Job; similarity: number | nul
 export interface CandidatesResponse { mode: 'vector' | 'hybrid' | 'keyword' | 'exact' | 'skill_overlap'; has_more?: boolean; /** The stored list's count under the filters (first page of an exact list). */ total?: number | null; rank?: RankAllStatus; candidates: Candidate[]; total_estimated?: boolean; applied?: { max_depth?: number; dropped_filters?: string[] }; min_score?: number; hidden_below_min?: number; below_min?: Candidate[] }
 /** POST /v1/searches: the query of GET /v1/jobs, kept to run later. 409 limit_reached at 21; 404 on an older API. */
 export interface AppNotification {
-  id: string; kind: 'platform' | 'suggestion' | 'alert'; title: string; body: string; link: string | null;
+  id: string; kind: 'platform' | 'suggestion' | 'alert'; broadcast?: boolean; title: string; body: string; link: string | null;
   created_at: string; viewed_at: string | null; clicked_at: string | null;
 }
 export interface Follow extends AlertState { id: string; company: string; last_seen_at: string; created_at: string }
@@ -475,6 +484,7 @@ const http: SaasClient = {
   notificationsUnread: () => call('/v1/notifications/unread-count'),
   markNotification: (id, as) => call(`/v1/notifications/${enc(id)}/${as}`, { method: 'POST' }),
   markAllNotificationsRead: () => call('/v1/notifications/read-all', { method: 'POST' }),
+  clearNotifications: () => call('/v1/notifications', { method: 'DELETE' }),
   deleteSearchAlert: (id) => call(`/v1/search-alerts/${enc(id)}`, { method: 'DELETE' }),
   markSearchAlertSeen: (id) => call(`/v1/search-alerts/${enc(id)}/seen`, { method: 'POST' }),
   listCandidates: (input = 50) => {

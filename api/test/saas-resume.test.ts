@@ -115,7 +115,7 @@ describe('POST /v1/ai/tailor', () => {
     expect((await post('/v1/ai/tailor', null, { job, base })).statusCode).toBe(401);
   });
 
-  it('applies the grounded edits to a copy, rejects the invented ones, drops nothing, and costs three credits', async () => {
+  it('applies the grounded edits to a copy, rejects the invented ones, drops nothing, and costs two credits', async () => {
     const u = await signIn();
     const sent = JSON.parse(JSON.stringify(base));
     const res = await post('/v1/ai/tailor', u.cookie, { job, base: sent });
@@ -138,7 +138,7 @@ describe('POST /v1/ai/tailor', () => {
     expect(body.changes).toHaveLength(4);
     expect(body.notes[0]).not.toMatch(/evil/);
     expect(sent).toEqual(base);
-    expect((await getUsage(u.id)).creditsUsed).toBe(3);
+    expect((await getUsage(u.id)).creditsUsed).toBe(2);
     // The model sees an outline by id and the posting as data, never asked for a whole resume.
     expect(lastPrompt).toContain('"e1.1":"Built billing APIs in TypeScript."');
     expect(lastPrompt).toContain('You answer with a plan, not a resume');

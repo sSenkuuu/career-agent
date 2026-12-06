@@ -10,7 +10,7 @@ order: 4
 
 - **Evaluates jobs** against your profile: a verdict (Apply, Maybe or Skip) and a short reason.
 - **Writes drafts**: cover letters, cold emails and answers to application questions, from your profile and the posting.
-- **Tailors your resume** to a posting, reordering and rewording what your profile already says. A tailored resume is 3 credits and includes asking the AI for changes to that draft ("make the summary shorter"), up to 50 edits, with no further credits.
+- **Tailors your resume** to a posting, reordering and rewording what your profile already says. A tailored resume is 2 credits, and asking the AI for changes to that draft ("make the summary shorter", up to 50 edits) is 1 credit per edit.
 - **Reads your resume** to fill in your profile.
 - **Answers form questions** in the browser extension, for you to edit before you submit.
 

@@ -24,3 +24,10 @@ test('filters map to candidate params', () => {
   assert.match(candidateParams({ date: 'month' }, 50, 0), /posted_within_days=30$/);
   assert.equal(candidateParams({ date: 'bogus' }, 50, 0), 'limit=50&offset=0');
 });
+
+test('candidateParams forwards skills filter cleanly', () => {
+  assert.equal(
+    candidateParams({ q: 'backend', skills: 'java,spring boot', cities: 'Bengaluru' }, 50, 0),
+    'limit=50&offset=0&q=backend&cities=Bengaluru&skills=java%2Cspring+boot'
+  );
+});

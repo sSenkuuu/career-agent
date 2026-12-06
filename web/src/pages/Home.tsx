@@ -38,6 +38,8 @@ import { forYouEmptyText } from '../lib/rankAll';
 import { SELFHOST } from '../lib/mode';
 import { useHiddenJobs } from '../lib/useHiddenJobs';
 import { BulkEvaluateBar } from '../components/BulkEvaluateBar';
+import { EvaluateTopControl } from '../components/EvaluateTopControl';
+import { clearRun, stopRun, useEvaluationRun } from '../lib/evaluationRun';
 import { NextSteps } from '../components/NextSteps';
 
 const PAGE_SIZE = 50;
@@ -87,7 +89,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   const filters = pageFilters(searchParams, implicitCountry);
   const extraKey = filters.extra!.toString();
   // The ranking applies a city, company type and industry (see candFilters); any other extra filter still falls back to the latest-first search.
-  const extraKeyBeyondCities = [...filters.extra!.keys()].some((k) => !['cities', 'company_type', 'industry'].includes(k));
+  const extraKeyBeyondCities = [...filters.extra!.keys()].some((k) => !['cities', 'company_type', 'industry', 'skills'].includes(k));
   const hasActiveFilters = Boolean(filters.q || filters.company || filters.date || filters.country || filters.workplace || extraKey || filters.anywhere);
 
   // The Jobs list uses the server ranking when signed in with a profile, so a reload shows the same order; filters the
@@ -97,7 +99,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   const [userSort, setUserSort] = useState<SortKey | null>(null);
   const sort: SortKey = isUnsignedDefault ? 'newest' : (userSort ?? 'best');
   const [aiOnly, setAiOnly] = useState(false);
-  const candFilters = { ...(sort !== 'best' ? { sort } : {}), ...(aiOnly ? { ai_only: true } : {}), q: filters.q, company: filters.company, country: filters.country, workplace: filters.workplace, date: filters.date, cities: filters.extra!.get('cities') || '', company_type: filters.extra!.get('company_type') || '', industry: filters.extra!.get('industry') || '', profile_off: searchParams.get('profile_off') || '' };
+  const candFilters = { ...(sort !== 'best' ? { sort } : {}), ...(aiOnly ? { ai_only: true } : {}), q: filters.q, company: filters.company, country: filters.country, workplace: filters.workplace, date: filters.date, cities: filters.extra!.get('cities') || '', company_type: filters.extra!.get('company_type') || '', industry: filters.extra!.get('industry') || '', skills: filters.extra!.get('skills') || '', profile_off: searchParams.get('profile_off') || '' };
   const candQuery = JSON.stringify(candFilters);
   // Jobs is every matching job, newest first; only For you is ranked.
   const allJobs = mode === 'all';
@@ -362,6 +364,14 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
     return n;
   }), []);
   const canBulk = Boolean(session) && hasProfile;
+  const evalRun = useEvaluationRun();
+  const prevEvalPhaseRef = useRef(evalRun.phase);
+  useEffect(() => {
+    if (prevEvalPhaseRef.current !== 'done' && evalRun.phase === 'done' && evalRun.scored > 0 && fromCand) {
+      void candMutate(undefined, { revalidate: true });
+    }
+    prevEvalPhaseRef.current = evalRun.phase;
+  }, [evalRun.phase, evalRun.scored, fromCand, candMutate]);
   const [rankedLocal, setRankedLocal] = useState(false);
   const ranked = !allJobs && (rankedLocal || candPages?.[0]?.mode === 'exact');
 
@@ -560,11 +570,47 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
                 {session && hasProfile && !allJobs && (
                   <>
                   <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                    {canBulk && (
+                      <EvaluateTopControl
+                        filters={{ ...candFilters, ai_only: undefined }}
+                        onBatch={() => { void candMutate(undefined, { revalidate: true }); }}
+                      />
+                    )}
                   </div>
                   <RankAllControl className="ml-auto empty:hidden has-[[role=progressbar]]:w-full" country={countryRank} countryName={countryRank ? countryName(countryRank.code) : undefined} total={hasStoredTotal ? storedTotal : undefined} mode={candPages?.[0]?.mode} onRanked={setRankedLocal} onReady={() => { void candMutate(undefined, { revalidate: true }); }} />
                   </>
                 )}
               </div>
+              )}
+              {evalRun.phase !== 'idle' && (
+                <div role="status" aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-2 text-xs">
+                  {evalRun.phase === 'collecting' ? (
+                    <span className="flex items-center gap-1.5 text-muted-foreground">
+                      <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      Collecting unscored jobs ({evalRun.found}/{evalRun.target})…
+                    </span>
+                  ) : evalRun.phase === 'evaluating' ? (
+                    <span className="flex items-center gap-1.5 text-muted-foreground">
+                      <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      Evaluating {evalRun.scored} of {evalRun.target} jobs{evalRun.skipped ? ` · ${evalRun.skipped} skipped` : ''}…
+                    </span>
+                  ) : evalRun.failure ? (
+                    <span className="text-destructive">{evalRun.failure}{evalRun.scored > 0 ? ` (${evalRun.scored} scored before stopping)` : ''}</span>
+                  ) : evalRun.scored > 0 || evalRun.skipped > 0 ? (
+                    <span className="text-foreground">Evaluated {evalRun.scored} {evalRun.scored === 1 ? 'job' : 'jobs'}{evalRun.skipped ? ` · ${evalRun.skipped} skipped` : ''}</span>
+                  ) : (
+                    <span className="text-muted-foreground">All matching jobs are already evaluated.</span>
+                  )}
+                  {evalRun.phase === 'collecting' || evalRun.phase === 'evaluating' ? (
+                    <button type="button" onClick={stopRun} disabled={evalRun.stopping} className="shrink-0 font-medium text-foreground underline underline-offset-2 hover:text-primary-text cursor-pointer disabled:opacity-50">
+                      {evalRun.stopping ? 'Stopping…' : 'Stop'}
+                    </button>
+                  ) : (
+                    <button type="button" onClick={clearRun} className="shrink-0 font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground cursor-pointer">
+                      Dismiss
+                    </button>
+                  )}
+                </div>
               )}
               <div ref={scrollRef} onScroll={rememberScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                 {isLoadingInitialData && (

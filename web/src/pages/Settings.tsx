@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, RefreshCw, Moon, Sun, Monitor, Lock } from 'lucide-react';
 import { Button } from '../components/ui/button';
+import { Select } from '../components/ui/field';
 import { SegmentedControl } from '../components/ui/segmented';
 import { PALETTES, getPalette, setPalette, type PaletteId } from '../lib/palette';
 import { Page, PageHeader, Section } from '../components/ui/page';
@@ -14,7 +15,7 @@ import { cn } from '../lib/utils';
 import { usePublicConfig, usePushKey, useServerProfile, useTelegramStatus } from '../lib/saas/hooks';
 import { currentSubscription, disablePush, enablePush, pushSupported } from '../lib/push';
 import { iosNotInstalled } from '../lib/install';
-import { ApiError, saas } from '../lib/saas/client';
+import { ApiError, saas, type ServerProfile } from '../lib/saas/client';
 import { pushServerProfile } from '../lib/serverProfile';
 import { BETA_FREE } from '../lib/beta';
 import { useAuth } from '../context/AuthContext';
@@ -253,6 +254,8 @@ function NotificationsSection() {
       <PushRow />
       <TelegramRow hasAlerts={hasAlerts} isPlus={isPlus} />
       <DigestRow allowed={hasDigest(session)} />
+      <AlertFrequencyRow />
+      <AutoEvaluateRow />
     </Section>
   );
 }
@@ -284,6 +287,127 @@ function DigestRow({ allowed }: { allowed: boolean }) {
         {!allowed && <span className="mt-1 block text-sm text-muted-foreground">Part of the paid plans. <Link to="/pricing" className="text-foreground underline underline-offset-4">See plans</Link></span>}
       </span>
     </label>
+  );
+}
+
+type AlertFrequency = NonNullable<ServerProfile['alert_frequency']>;
+const ALERT_FREQUENCIES: { value: AlertFrequency; label: string }[] = [
+  { value: 'instant', label: 'Instant' },
+  { value: '6h', label: 'Every 6 hours' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'off', label: 'Off' },
+];
+
+function AlertFrequencyRow() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const { data: sp, mutate } = useServerProfile();
+  const value: AlertFrequency = sp?.profile?.alert_frequency ?? 'instant';
+  const change = async (next: AlertFrequency) => {
+    const prev = sp;
+    setBusy(true);
+    if (sp?.profile) void mutate({ profile: { ...sp.profile, alert_frequency: next } }, { revalidate: false });
+    try {
+      const profile = await pushServerProfile({ alert_frequency: next });
+      await mutate({ profile }, { revalidate: false });
+      const label = ALERT_FREQUENCIES.find((f) => f.value === next)?.label ?? next;
+      toast(next === 'off' ? 'Match alerts turned off' : `Match alert frequency set to ${label}`, 'success');
+    } catch (e) {
+      if (prev) await mutate(prev, { revalidate: false });
+      toast(`Could not update alert frequency: ${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-3 flex flex-wrap items-start justify-between gap-3 rounded-md border border-border bg-card p-3.5">
+      <div className="min-w-0 flex-1 basis-64">
+        <label htmlFor="alert-frequency" className="block text-base font-medium text-foreground">Match alert frequency</label>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Controls how often new match alerts (Telegram, device push, and in-app) are delivered. Instant alerts require Pro.
+        </p>
+      </div>
+      <Select
+        id="alert-frequency"
+        aria-label="Match alert frequency"
+        value={value}
+        disabled={busy || !sp}
+        onChange={(e) => void change(e.target.value as AlertFrequency)}
+        className="w-auto min-w-40"
+      >
+        {ALERT_FREQUENCIES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </Select>
+    </div>
+  );
+}
+
+const AUTO_EVALUATE_LIMITS = [20, 40, 60, 100] as const;
+
+function AutoEvaluateRow() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const { data: sp, mutate } = useServerProfile();
+  const enabled = sp?.profile?.auto_evaluate_enabled === true;
+  const rawLimit = sp?.profile?.auto_evaluate_limit;
+  const limit = AUTO_EVALUATE_LIMITS.includes(rawLimit as (typeof AUTO_EVALUATE_LIMITS)[number]) ? Number(rawLimit) : 20;
+
+  const save = async (nextEnabled: boolean, nextLimit: number, msg: string) => {
+    const prev = sp;
+    setBusy(true);
+    if (sp?.profile) {
+      void mutate({ profile: { ...sp.profile, auto_evaluate_enabled: nextEnabled, auto_evaluate_limit: nextLimit } }, { revalidate: false });
+    }
+    try {
+      const profile = await pushServerProfile({ auto_evaluate_enabled: nextEnabled, auto_evaluate_limit: nextLimit });
+      await mutate({ profile }, { revalidate: false });
+      toast(msg, 'success');
+    } catch (e) {
+      if (prev) await mutate(prev, { revalidate: false });
+      toast(`Could not update auto AI-review: ${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 rounded-md border border-border bg-card p-3.5">
+      <label className="flex items-start gap-3 cursor-pointer">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={enabled}
+          disabled={busy || !sp}
+          onChange={() => void save(!enabled, limit, enabled ? 'Auto AI-review turned off' : 'Auto AI-review enabled')}
+          className="mt-0.5 size-4 accent-primary"
+        />
+        <span>
+          <span className="block text-base font-medium text-foreground">Auto AI-review new matches</span>
+          <span className="mt-1 block text-sm text-muted-foreground">
+            Off by default. When enabled, CareerAgent automatically AI-reviews your top new matching jobs once a day using your AI credits (<strong className="font-medium text-foreground">2 credits per 20 jobs</strong>).
+          </span>
+        </span>
+      </label>
+      {enabled && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pl-7">
+          <label htmlFor="auto-evaluate-limit" className="text-sm font-medium text-foreground">Daily cap</label>
+          <Select
+            id="auto-evaluate-limit"
+            aria-label="Daily auto AI-review cap"
+            value={String(limit)}
+            disabled={busy || !sp}
+            onChange={(e) => {
+              const nextLimit = Number(e.target.value);
+              void save(enabled, nextLimit, `Daily auto AI-review cap set to ${nextLimit} jobs`);
+            }}
+            className="w-auto min-w-60"
+          >
+            {AUTO_EVALUATE_LIMITS.map((n) => (
+              <option key={n} value={n}>Up to {n} jobs / day (up to {n / 10} credits)</option>
+            ))}
+          </Select>
+        </div>
+      )}
+    </div>
   );
 }
 
