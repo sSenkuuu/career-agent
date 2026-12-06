@@ -23,7 +23,7 @@ const DRAFTS_KEEP = 24;
 const ANSWERS_KEEP = 200;
 const SCORES_MAX = 5000;
 const DETAILS_CHARS = 400_000;
-const STATUSES = ['SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'ARCHIVED'];
+const STATUSES = ['SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'REJECTED', 'ARCHIVED'];
 const ID_RE = /^[\w.:-]{1,64}$/;
 
 const s = (maxLength: number) => ({ type: 'string', maxLength });

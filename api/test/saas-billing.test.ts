@@ -25,7 +25,7 @@ process.env.RAZORPAY_KEY_SECRET = 'key-secret';
 process.env.RAZORPAY_WEBHOOK_SECRET = 'webhook-secret';
 process.env.RAZORPAY_PLAN_PRO_INR_MONTH = 'plan_month';
 
-// The one price (pricing.ts PASS): tests follow it, and 'one paid plan' below pins it to the owner's decision (Rs 149).
+// The one price (pricing.ts PASS): tests follow it, and 'one paid plan' below pins it to the owner's decision (Rs 249, list Rs 299).
 const PRICE = passRupees();
 const PAISE = PASS.paise;
 
@@ -778,10 +778,10 @@ describe('single plan: pricing, checkout amounts, old Plus passes and receipts',
   const orderSig = (orderId: string, paymentId: string) => hmac('key-secret', `${orderId}|${paymentId}`);
   const pricing = async () => (await app.inject({ method: 'GET', url: '/v1/pricing' })).json();
 
-  it('the pass is Rs 149 for 30 days with 200 credits (the owner\'s decision: pricing.ts PASS, credits.ts CREDITS_PRO)', async () => {
-    expect(PASS).toEqual({ plan: 'pro', name: 'Pro', paise: 14900, days: 30 });
+  it('the pass is Rs 249 (list Rs 299) for 30 days with 200 credits (the owner\'s decision: pricing.ts PASS, credits.ts CREDITS_PRO)', async () => {
+    expect(PASS).toEqual({ plan: 'pro', name: 'Pro', paise: 24900, days: 30 });
     const p = await pricing();
-    expect(p).toMatchObject({ currency: 'INR', validity_days: 30, price: 149, credits: 200, instant_alerts: true });
+    expect(p).toMatchObject({ currency: 'INR', validity_days: 30, list_price: 299, price: 249, credits: 200, instant_alerts: true });
     // No Plus, no tiers, no offer, no list price, no early-joiner counter.
     for (const gone of ['tiers', 'list', 'early', 'offer']) expect(p).not.toHaveProperty(gone);
     expect(JSON.stringify(p)).not.toMatch(/plus|offer/i);
@@ -792,9 +792,9 @@ describe('single plan: pricing, checkout amounts, old Plus passes and receipts',
   it('stale env (OFFER_ACTIVE, LIST/OFFER prices, PRICE_INR_*) cannot change the price', async () => {
     Object.assign(process.env, { OFFER_ACTIVE: 'false', OFFER_PRICE_PRO_PAISE: '24900', LIST_PRICE_PRO_PAISE: '29900', PRICE_INR_PRO_MONTHLY: '249' });
     try {
-      expect((await pricing()).price).toBe(149);
+      expect((await pricing()).price).toBe(249);
       const res = await post('/v1/billing/checkout', { plan: 'pro', interval: 'month', mode: 'once', currency: 'INR' });
-      expect(res.json()).toMatchObject({ amount: 149, plan: 'pro', mode: 'once' });
+      expect(res.json()).toMatchObject({ amount: 249, plan: 'pro', mode: 'once' });
     } finally {
       for (const k of ['OFFER_ACTIVE', 'OFFER_PRICE_PRO_PAISE', 'LIST_PRICE_PRO_PAISE', 'PRICE_INR_PRO_MONTHLY']) delete process.env[k];
     }

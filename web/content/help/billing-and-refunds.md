@@ -7,7 +7,7 @@ hidden: true
 order: 8
 ---
 
-Pro is a 30-day pass, one payment of ₹149 with 200 AI credits. Plus is no longer sold; a Plus pass or an earlier Pro pass bought before keeps working until it ends, and nothing is refunded or changed. The price is on the [Pricing](/pricing) page, and the price you see is the whole amount you pay. Payments are taken in Indian rupees through Razorpay, which handles your payment details.
+Pro is a 30-day pass, one payment of ₹249 with 200 AI credits. Plus is no longer sold; a Plus pass or an earlier Pro pass bought before keeps working until it ends, and nothing is refunded or changed. The price is on the [Pricing](/pricing) page, and the price you see is the whole amount you pay. Payments are taken in Indian rupees through Razorpay, which handles your payment details.
 
 Your pass starts as soon as Razorpay confirms the payment, and a receipt is emailed to you and listed in [Account › Billing](/account/billing).
 

@@ -86,6 +86,9 @@ function PriceBlock({ pricing: p, loading, days }: { pricing?: Pricing; loading:
   return (
     <div className="mt-5">
       <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        {p.list_price && p.list_price > p.price && (
+          <s aria-label={`Was ${inr(p.list_price)}`} className="text-2xl font-medium tracking-tight tabular-nums text-muted-foreground">{inr(p.list_price)}</s>
+        )}
         <span className="text-6xl font-semibold tracking-tight tabular-nums text-foreground">{inr(p.price)}</span>
         <span className="basis-full text-sm text-muted-foreground sm:basis-auto">once, for {days} days</span>
       </p>

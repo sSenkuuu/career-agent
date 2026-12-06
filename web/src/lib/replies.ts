@@ -15,7 +15,7 @@ const TARGET: Record<ReplyType, ApplicationStatus | null> = {
   INTERVIEW: 'INTERVIEWING',
   ASSESSMENT: 'INTERVIEWING',
   OFFER: 'OFFER',
-  REJECTION: 'ARCHIVED',
+  REJECTION: 'REJECTED',
   OTHER: null,
 };
 

@@ -40,10 +40,10 @@ import { STATUS_ORDER, STATUS_CONFIG, type TrackedApplication, type ApplicationS
 import { cn, safeHttpUrl } from '../lib/utils';
 import { HOSTED } from '../lib/mode';
 
-type Tab = 'board' | 'followups' | 'stats';
+type Tab = 'board' | 'followups' | 'rejected' | 'stats';
 
-/** The board shows these four; Archived lives behind the header button. */
-const BOARD_STAGES = STATUS_ORDER.filter((s) => s !== 'ARCHIVED');
+/** The board shows these four; Rejected has its own tab and Archived lives behind the header button. */
+const BOARD_STAGES = STATUS_ORDER.filter((s) => s !== 'ARCHIVED' && s !== 'REJECTED');
 const DRAG_TYPE = 'application/x-careeragent-job';
 
 /** One pass over the list instead of a filter per stage. */
@@ -176,11 +176,14 @@ export function Pipeline({ tab }: { tab: Tab }) {
     toast('Removed from pipeline');
   };
 
+  const boardCount = byStatus.SAVED.length + byStatus.APPLIED.length + byStatus.INTERVIEWING.length + byStatus.OFFER.length;
+
   const tabs = (
     <nav aria-label="Pipeline sections" className="flex items-center gap-1 border-b border-border -mb-px">
       {[
-        { to: '/pipeline', label: 'Board', count: apps.length },
+        { to: '/pipeline', label: 'Board', count: boardCount },
         { to: '/pipeline/followups', label: 'Follow-ups', count: groups.actionable },
+        { to: '/pipeline/rejected', label: 'Rejected', count: byStatus.REJECTED.length },
         { to: '/pipeline/stats', label: 'Stats' },
       ].map((t) => (
         <NavLink
@@ -317,6 +320,14 @@ export function Pipeline({ tab }: { tab: Tab }) {
         />
       )}
       {tab === 'followups' && <FollowUps apps={apps} onNudge={setNudgeApp} />}
+      {tab === 'rejected' && (
+        <RejectedList
+          apps={byStatus.REJECTED}
+          onStatus={setStatus}
+          onDetails={openDetails}
+          onDelete={setDeleteApp}
+        />
+      )}
       {tab === 'stats' && <Stats apps={apps} />}
 
       <Dialog open={archiveOpen} onClose={() => setArchiveOpen(false)} title="Archived jobs" description="Restore a job to put it back on the board under Saved.">
@@ -838,6 +849,89 @@ function FollowUps({ apps, onNudge }: { apps: TrackedApplication[]; onNudge: (a:
   );
 }
 
+/* ---------- Rejected ---------- */
+
+function RejectedList({
+  apps,
+  onStatus,
+  onDetails,
+  onDelete,
+}: {
+  apps: TrackedApplication[];
+  onStatus: (id: string, s: ApplicationStatus) => void;
+  onDetails: (a: TrackedApplication) => void;
+  onDelete: (a: TrackedApplication) => void;
+}) {
+  if (apps.length === 0) {
+    return (
+      <EmptyState
+        icon={<KanbanSquare />}
+        title="No rejected applications"
+        body="Jobs marked Rejected or logged with a rejection reply appear here, keeping your main board clean."
+        compact
+      />
+    );
+  }
+
+  return (
+    <ul className="max-w-[760px] divide-y divide-border rounded-md border border-border bg-card">
+      {apps.map((app) => {
+        const postingUrl = safeHttpUrl(app.url);
+        const latest = latestReply(app.replies);
+        return (
+          <li key={app.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <CompanyLogo name={app.company} size={32} className="mt-0.5 shrink-0 rounded-xs" />
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => onDetails(app)}
+                  className="block max-w-full truncate text-left text-base font-semibold text-foreground hover:underline cursor-pointer"
+                >
+                  {app.title}
+                </button>
+                <p className="mt-0.5 text-sm text-muted-foreground">
+                  {app.company}
+                  {app.location ? ` · ${app.location}` : ''}
+                  {app.appliedDate ? ` · applied ${fmtDay(app.appliedDate)}` : ''}
+                </p>
+                {latest && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {replyLabel(latest.type)} on {fmtDay(latest.date)}
+                    {latest.notes ? ` — ${latest.notes}` : ''}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {postingUrl && (
+                <a
+                  href={postingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Open posting for ${app.title}`}
+                  title={`Open posting for ${app.title}`}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&_svg]:size-4"
+                >
+                  <ExternalLink />
+                </a>
+              )}
+              <StatusMenu
+                value={app.status}
+                onChange={(s) => onStatus(app.id, s)}
+                label={`Move ${app.title} at ${app.company} to another stage`}
+              />
+              <IconButton label={`Remove ${app.title} from pipeline`} size="sm" tone="danger" onClick={() => onDelete(app)}>
+                <Trash2 />
+              </IconButton>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /* ---------- Stats ---------- */
 
 function Stats({ apps }: { apps: TrackedApplication[] }) {
@@ -846,12 +940,13 @@ function Stats({ apps }: { apps: TrackedApplication[] }) {
     const applied = count('APPLIED');
     const interviewing = count('INTERVIEWING');
     const offers = count('OFFER');
-    const submitted = applied + interviewing + offers;
+    const rejected = count('REJECTED');
+    const submitted = applied + interviewing + offers + rejected;
     const responseRate = submitted > 0 ? Math.round(((interviewing + offers) / submitted) * 100) : null;
     const companies: Record<string, number> = {};
     for (const a of apps) companies[a.company || 'Other'] = (companies[a.company || 'Other'] || 0) + 1;
     const top = Object.entries(companies).sort((a, b) => b[1] - a[1]).slice(0, 6);
-    return { total: apps.length, saved: count('SAVED'), applied, interviewing, offers, archived: count('ARCHIVED'), submitted, responseRate, top };
+    return { total: apps.length, saved: count('SAVED'), applied, interviewing, offers, rejected, archived: count('ARCHIVED'), submitted, responseRate, top };
   }, [apps]);
 
   if (s.total === 0) {
@@ -863,6 +958,7 @@ function Stats({ apps }: { apps: TrackedApplication[] }) {
     ['Applied', s.applied],
     ['Interviewing', s.interviewing],
     ['Offer', s.offers],
+    ['Rejected', s.rejected],
   ];
   const max = Math.max(1, ...stages.map(([, n]) => n));
 

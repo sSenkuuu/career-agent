@@ -5,16 +5,16 @@ import { creditBuys, isPaidPlan } from '../src/lib/saas/limits.ts';
 
 test('prices are the whole amount: no tax added', () => {
   assert.equal(formatPrice({ amount: 12.5, currency: 'INR', interval: 'month' }), '₹12.50');
-  assert.equal(formatPrice({ amount: 149, currency: 'INR', interval: 'month' }), '₹149');
+  assert.equal(formatPrice({ amount: 249, currency: 'INR', interval: 'month' }), '₹249');
 });
 
 test('offered prices: the API sells Pro only, at its price; Plus and legacy Basic are not on sale', () => {
-  const catalogue = [{ plan: 'pro' as const, interval: 'month' as const, currency: 'INR' as const, amount: 149 }];
-  assert.deepEqual(offeredPrices(catalogue, 'INR', 'pro'), [{ amount: 149, currency: 'INR', interval: 'month' }]);
-  assert.deepEqual(offeredPrices(catalogue, 'INR'), [{ amount: 149, currency: 'INR', interval: 'month' }]); // default is pro
-  assert.deepEqual(offeredPrices(catalogue, 'INR', 'basic'), [{ amount: 149, currency: 'INR', interval: 'month' }]);
+  const catalogue = [{ plan: 'pro' as const, interval: 'month' as const, currency: 'INR' as const, amount: 249 }];
+  assert.deepEqual(offeredPrices(catalogue, 'INR', 'pro'), [{ amount: 249, currency: 'INR', interval: 'month' }]);
+  assert.deepEqual(offeredPrices(catalogue, 'INR'), [{ amount: 249, currency: 'INR', interval: 'month' }]); // default is pro
+  assert.deepEqual(offeredPrices(catalogue, 'INR', 'basic'), [{ amount: 249, currency: 'INR', interval: 'month' }]);
   assert.deepEqual(offeredPrices(catalogue, 'INR', 'plus'), []);
-  const old = [{ interval: 'month' as const, currency: 'INR' as const, amount: 149 }]; // an API with no `plan` field: the old Pro
+  const old = [{ interval: 'month' as const, currency: 'INR' as const, amount: 249 }]; // an API with no `plan` field: the old Pro
   assert.deepEqual(offeredPrices(old, 'INR', 'plus'), []);
   assert.deepEqual(offeredPrices(undefined, 'INR'), []); // the API failed: no price of our own
 });

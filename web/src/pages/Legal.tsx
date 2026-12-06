@@ -107,15 +107,15 @@ export function Privacy() {
         </p>
         <p>
           Before the job index answers a browser, Cloudflare Turnstile checks that it is not a bot. Passing gives this
-          tab a short-lived token, kept in session storage, that the index accepts. Client IP addresses are never stored
-          as addresses: when one is needed — to tell reporters of a bad posting apart, or to rate-limit abuse — it is
-          first hashed with HMAC-SHA256 under a secret only the server holds.
+          tab a short-lived token, kept in session storage, that the index accepts. When an IP address is used to tell
+          reporters of a bad posting apart or to rate-limit abuse, it is hashed with HMAC-SHA256 under a secret only the
+          server holds.
         </p>
         <p>
-          To count how many different people visit and where from, the site sends a random anonymous visitor ID, created
-          in your browser and not linked to your name or email, with basic usage events (such as a page visit or a search).
-          With each event we record the approximate location Cloudflare derives from your connection (country, state or
-          region, and city), not your IP address. A visit also notes which site or campaign link brought you (the utm_ tags in the link, or the referring site's name only, never its full address). These records are deleted after 90 days. The ID and the events are not
+          To count how many different people visit, how long they engage, and where from, the site sends a random anonymous visitor ID, created
+          in your browser and not linked to your name or email, with basic usage events (such as a page visit, a search, or active reading time).
+          With each event we record your IP address and the approximate location Cloudflare derives from your connection (country, state or
+          region, and city). A visit also notes which site or campaign link brought you (the utm_ tags in the link, or the referring site's name only, never its full address). These records are deleted after 90 days. The ID and the events are not
           sent if your browser's Do Not Track setting is on, and you can clear the ID any time by clearing this site's
           browser storage.
         </p>
@@ -440,7 +440,7 @@ export function Terms() {
         <h2>Free and Pro</h2>
         <ul>
           <li><strong>Free.</strong> Search, filters, pipeline, follow-ups, profile and export. No account needed, no payment, no time limit. With an account, Free also includes a few AI credits each month.</li>
-          <li><strong>Pro.</strong> Everything in Free with 200 AI credits for each pass, for the AI features you run yourself: match scores, cover letters, cold emails, referral requests, tailored resumes and answers to application questions in the extension. Pro also includes instant alerts on new job matches. Pro is a 30-day pass for ₹149; a Plus pass bought earlier stays on until it ends.</li>
+          <li><strong>Pro.</strong> Everything in Free with 200 AI credits for each pass, for the AI features you run yourself: match scores, cover letters, cold emails, referral requests, tailored resumes and answers to application questions in the extension. Pro also includes instant alerts on new job matches. Pro is a 30-day pass for ₹249; a Plus pass bought earlier stays on until it ends.</li>
           <li>Every plan has one monthly pool of AI credits, and each AI action spends its share: half a credit per job match evaluation, per cover letter, cold email or referral request and per resume import, three per tailored resume (AI chat edits on that draft are included), and a quarter of a credit per application question the extension answers. The <Link to="/pricing" className={a}>Pricing</Link> page lists the current credits for each plan.</li>
           <li>Credits reset at the start of each monthly period (the 1st of the month on Free, the billing date on paid plans) and do not roll over. 3-month and one-time periods get the credits each month, not all at once.</li>
           <li>A failed AI request costs nothing: whatever it reserved is returned automatically.</li>

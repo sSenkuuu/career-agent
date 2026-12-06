@@ -40,4 +40,19 @@ describe('Skills match', () => {
     assert.deepStrictEqual(r.matched, ['Go', 'PostgreSQL', 'C++']);
     assert.deepStrictEqual(r.missing, ['Rust', 'Kubernetes']);
   });
+  it('matches compound and parenthetical skill descriptions without generic-word false positives', () => {
+    const dom = new JSDOM(`<body><p>Experience with Azure APIM, Terraform, WAF policies, and premium benefits package.</p></body>`);
+    const r = matchSkills(dom.window.document, [
+      'Azure APIM (Premium, Workspaces, Self-hosted Gateway)',
+      'Application Gateway (WAF)',
+      'Terraform / OpenTofu',
+      'Kubernetes (Premium)',
+    ]);
+    assert.deepStrictEqual(r.matched, [
+      'Azure APIM (Premium, Workspaces, Self-hosted Gateway)',
+      'Application Gateway (WAF)',
+      'Terraform / OpenTofu',
+    ]);
+    assert.deepStrictEqual(r.missing, ['Kubernetes (Premium)']);
+  });
 });

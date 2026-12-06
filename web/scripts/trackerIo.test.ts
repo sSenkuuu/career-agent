@@ -271,9 +271,9 @@ test('mapStage maps diverse stages to CareerAgent pipeline stages', () => {
   assert.equal(mapStage('Accepted'), 'OFFER');
 
   // Archived / Rejected
-  assert.equal(mapStage('Rejected'), 'ARCHIVED');
-  assert.equal(mapStage('Declined'), 'ARCHIVED');
-  assert.equal(mapStage('Not Selected'), 'ARCHIVED');
+  assert.equal(mapStage('Rejected'), 'REJECTED');
+  assert.equal(mapStage('Declined'), 'REJECTED');
+  assert.equal(mapStage('Not Selected'), 'REJECTED');
   assert.equal(mapStage('Passed'), 'ARCHIVED');
   assert.equal(mapStage('Archived'), 'ARCHIVED');
   assert.equal(mapStage('Withdrawn'), 'ARCHIVED');

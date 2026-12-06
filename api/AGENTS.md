@@ -1,6 +1,6 @@
 # AGENTS.md
 
-CareerAgent API (`api.careeragent.fyi`): Fastify 5 + Postgres 16 (pgvector) + Redis, TypeScript, Node 24. Public job index (search, reports, telemetry), accounts, optional Razorpay billing (hosted mode only; one paid plan, `pro`, a ₹149 one-time 30-day pass with 200 AI credits; Plus and the older ₹249/₹299 Pro passes are honoured until they end), and the AI layer (`/v1/ai/*`, matching, feed, resume/LaTeX, Telegram, digest, admin). Jobs are loaded by the seeder straight into Postgres (no ingest route here). Overview: [README.md](README.md). Other docs: [docs/README.md](docs/README.md).
+CareerAgent API (`api.careeragent.fyi`): Fastify 5 + Postgres 16 (pgvector) + Redis, TypeScript, Node 24. Public job index (search, reports, telemetry), accounts, optional Razorpay billing (hosted mode only; one paid plan, `pro`, a ₹249 one-time 30-day pass [₹299 list price] with 200 AI credits; Plus and older Pro passes are honoured until they end), and the AI layer (`/v1/ai/*`, matching, feed, resume/LaTeX, Telegram, digest, admin). Jobs are loaded by the seeder straight into Postgres (no ingest route here). Overview: [README.md](README.md). Other docs: [docs/README.md](docs/README.md).
 
 ## Layout
 
@@ -51,7 +51,7 @@ Hosted images are built and published outside this repo. Self-host builds use `d
 
 ## Gotchas
 
-- Plan ids: `free` / `pro` on sale; `plus` stays readable (a pass bought before the single plan, 200 credits, no instant alerts) and legacy `basic` is read as `pro` (billing.ts, admin.ts, credits.ts). One price and one credit amount, in constants: `PASS` (`pricing.ts`, ₹149 / 14900 paise / 30 days) and `CREDITS_PRO` (`credits.ts`, 200). No offer, list price, early-joiner counter or price env (`OFFER_*`, `LIST_*`, `PRICE_INR_*` are not read). A pass stores its credits on its row (`subscriptions.credits`, migration 0095); NULL = bought before, kept at its plan's legacy value (Pro 400, Plus 200) until it ends, so changing `CREDITS_PRO` never touches a pass already sold. Tests follow `PASS`; the `single plan` block in `test/saas-billing.test.ts` pins 149 / 14900 / 200.
+- Plan ids: `free` / `pro` on sale; `plus` stays readable (a pass bought before the single plan, 200 credits, no instant alerts) and legacy `basic` is read as `pro` (billing.ts, admin.ts, credits.ts). One price and one credit amount, in constants: `PASS` (`pricing.ts`, ₹249 / 24900 paise / 30 days, with `LIST_PRICE_INR = 299`) and `CREDITS_PRO` (`credits.ts`, 200). Old price env vars (`OFFER_*`, `LIST_*`, `PRICE_INR_*`) are not read. A pass stores its credits on its row (`subscriptions.credits`, migration 0095); NULL = bought before, kept at its plan's legacy value (Pro 400, Plus 200) until it ends, so changing `CREDITS_PRO` never touches a pass already sold. Tests follow `PASS`; the `single plan` block in `test/saas-billing.test.ts` pins 249 / 24900 / 299 / 200.
 - Rate limiting is skipped when Redis is down (`/health` then says `degraded`); locally nothing sets `TRUSTED_IP_HEADER`, so no limits.
 - `api` has no published port in compose by design; the proxy is the only way in.
 - Dockerfile stages: `build`, `runtime` (hosted api), `selfhost` (SELFHOST=1 image), `latex` (last). Always pass `--target`; `selfhost` stays before `latex` so the legacy builder does not build TeX Live for it.

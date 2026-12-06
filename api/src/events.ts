@@ -10,7 +10,7 @@ import { pool } from './db';
 export const EVENT_NAMES = new Set([
   'signup', 'login', 'search', 'job_view', 'apply_click', 'job_save', 'resume_build', 'ai_call', 'ai_fail',
   'out_of_credits', 'upgrade_view', 'payment_start', 'payment_ok', 'client_error', 'api_error',
-  'extension_seen', 'extension_apply', 'extension_autofill', 'visit',
+  'extension_seen', 'extension_apply', 'extension_autofill', 'visit', 'ping',
   'selfhost_heartbeat', // hosted receiver of self-host installs' weekly heartbeat (src/selfhost/telemetry.ts)
 ]);
 const MAX_QUEUE = 2000, FLUSH_AT = 50, FLUSH_MS = 2000, MAX_PROPS_BYTES = 1024;
@@ -26,6 +26,7 @@ export interface ProductEvent {
   req?: FastifyRequest | { headers?: Record<string, unknown> } | null;
   /** The visitor id when the request cannot carry the header (an OAuth callback is a browser redirect). Wins over the header. */
   visitorId?: unknown;
+  ip?: unknown;
 }
 type Row = {
   u: string | null;
@@ -37,6 +38,7 @@ type Row = {
   c: string | null;
   rg: string | null;
   ct: string | null;
+  ip: string | null;
 };
 
 export interface VisitorInfo {
@@ -44,6 +46,11 @@ export interface VisitorInfo {
   country: string | null;
   region: string | null;
   city: string | null;
+}
+
+export function cleanIp(raw: unknown): string | null {
+  const s = typeof raw === 'string' ? raw.trim().slice(0, 64) : '';
+  return /^[0-9a-fA-F:.]+$/.test(s) && s !== '0.0.0.0' ? s : null;
 }
 
 export function cleanVisitorId(raw: unknown): string | null {
@@ -143,6 +150,7 @@ export function emit(e: ProductEvent): void {
       c: country,
       rg: region,
       ct: city,
+      ip: cleanIp(e.ip),
     });
     if (queue.length >= FLUSH_AT) void flushEvents();
     else if (!timer) { timer = setTimeout(() => void flushEvents(), FLUSH_MS); timer.unref(); }
@@ -156,9 +164,9 @@ export async function flushEvents(): Promise<void> {
   queue = [];
   await pool.query(
     // The user lookup keeps a just-deleted account from failing the whole batch on the foreign key.
-    `INSERT INTO product_events (user_id, name, props, route, status, visitor_id, country, region, city)
-     SELECT (SELECT id FROM users WHERE id = t.u), t.n, t.p::jsonb, t.r, t.s, t.v, t.c, t.rg, t.ct
-     FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::int[], $6::uuid[], $7::text[], $8::text[], $9::text[]) AS t(u, n, p, r, s, v, c, rg, ct)`,
+    `INSERT INTO product_events (user_id, name, props, route, status, visitor_id, country, region, city, ip)
+     SELECT (SELECT id FROM users WHERE id = t.u), t.n, t.p::jsonb, t.r, t.s, t.v, t.c, t.rg, t.ct, t.ip
+     FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::int[], $6::uuid[], $7::text[], $8::text[], $9::text[], $10::text[]) AS t(u, n, p, r, s, v, c, rg, ct, ip)`,
     [
       rows.map((r) => r.u),
       rows.map((r) => r.n),
@@ -169,6 +177,7 @@ export async function flushEvents(): Promise<void> {
       rows.map((r) => r.c),
       rows.map((r) => r.rg),
       rows.map((r) => r.ct),
+      rows.map((r) => r.ip),
     ]
   ).catch(() => {}); // ponytail: a failed batch is dropped, not retried
 }

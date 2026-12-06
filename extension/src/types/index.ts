@@ -99,6 +99,7 @@ export type ApplicationStatus =
   | 'APPLIED'
   | 'INTERVIEWING'
   | 'OFFER'
+  | 'REJECTED'
   | 'ARCHIVED';
 
 /** Same shape as the web dashboard's TrackedApplication so records pass through the bridge unchanged. */

@@ -24,7 +24,7 @@ The index itself is public and anonymous — nobody signs up to search it or rep
 
 - **Search** — full-text search over title, company, description and extracted skills, with country, workplace and recency filters.
 - **Community moderation** — three distinct clients reporting a job hide it from search and alert the admins (Discord and/or Telegram), who restore it or mark it expired.
-- **Accounts** — optional, and only for the AI layer: email code or Google/GitHub sign-in, plans: Free and Pro (one paid plan: a one-time 30-day pass, ₹149, 200 credits, instant alerts; no auto-renew; the price and credits are constants, `PASS` in `src/saas/pricing.ts` and `CREDITS_PRO` in `src/saas/credits.ts`), and one weighted pool of AI credits: Free 10 a calendar month, Pro 200 a billing month, within the daily caps. A Plus pass or an older Pro pass (₹249/₹299, 400 credits) is honoured until it ends. Background matching, Telegram alerts and the digest are Pro-only. No GST is charged: the prices are the whole amount. `DELETE /v1/account` ends access at once and keeps the account's rows for 90 days (fraud and billing checks only), then `POST /v1/cron/purge-deleted` erases them; invoices stay as payment records with no user attached.
+- **Accounts** — optional, and only for the AI layer: email code or Google/GitHub sign-in, plans: Free and Pro (one paid plan: a one-time 30-day pass, ₹249 with ₹299 list price, 200 credits, instant alerts; no auto-renew; the price and credits are constants, `PASS` in `src/saas/pricing.ts` and `CREDITS_PRO` in `src/saas/credits.ts`), and one weighted pool of AI credits: Free 10 a calendar month, Pro 200 a billing month, within the daily caps. A Plus pass or an older Pro pass (₹149/₹299, 400 credits) is honoured until it ends. Background matching, Telegram alerts and the digest are Pro-only. No GST is charged: the prices are the whole amount. `DELETE /v1/account` ends access at once and keeps the account's rows for 90 days (fraud and billing checks only), then `POST /v1/cron/purge-deleted` erases them; invoices stay as payment records with no user attached.
 - **Privacy** — client IPs are never stored; only a keyed hash, used to tell reporters apart. AI requests are logged as metadata only: never the prompt, profile, resume or model output.
 
 ### How a request authenticates
@@ -96,12 +96,12 @@ Accounts, billing and the paid AI layer:
 | `GET /v1/auth/oauth/{google,github}` | Start an OAuth sign-in (PKCE) |
 | `GET /v1/auth/oauth/{provider}/callback` | Finish it and redirect back to the web app |
 | `POST /v1/auth/signout` | End this session |
-| `POST /v1/billing/checkout` | `{plan?: 'pro', interval: 'month', currency, mode?: 'subscription'|'once'}`: buy the one plan (₹149), with `mode:'once'` a Razorpay order for 30 days with no auto-renew. `plan` defaults to `pro`; `plus` and `basic` (older web builds) are read as `pro`. An old Plus holder can buy Pro (replaces the pass, unused days not refunded). A live Pro pass gets 409 `already_subscribed`. The order stores `credits` (200) on its row. INR only so far |
+| `POST /v1/billing/checkout` | `{plan?: 'pro', interval: 'month', currency, mode?: 'subscription'|'once'}`: buy the one plan (₹249), with `mode:'once'` a Razorpay order for 30 days with no auto-renew. `plan` defaults to `pro`; `plus` and `basic` (older web builds) are read as `pro`. An old Plus holder can buy Pro (replaces the pass, unused days not refunded). A live Pro pass gets 409 `already_subscribed`. The order stores `credits` (200) on its row. INR only so far |
 | `POST /v1/billing/change-plan` | Legacy (web builds before 0067): the same as checkout |
 | `POST /v1/billing/confirm` | Confirm the payment Checkout.js returned: a subscription's `payment_id|subscription_id` signature, or an order's `order_id|payment_id`, after which the payment is fetched and must be captured, for the order, at the full price |
 | `POST /v1/billing/subscription/cancel` | Cancel at the end of the paid period (a `past_due` one ends now). Razorpay cannot undo a cancellation: to continue after the period, subscribe again |
 | `GET /v1/billing/invoices` | This account's invoices |
-| `GET /v1/pricing` | Public: the one plan (`{ currency: 'INR', price: 149, credits: 200, instant_alerts: true, validity_days: 30, per_action: [...] }`); no tiers, list price, offer or early-joiner counter |
+| `GET /v1/pricing` | Public: the one plan (`{ currency: 'INR', list_price: 299, price: 249, credits: 200, instant_alerts: true, validity_days: 30, per_action: [...] }`) |
 | `GET /v1/billing/plans` | Public: the plan on sale (`{plan, interval, currency, amount}`: Pro `month` at the pass price), `credits: {free, pro}`, the `weights`, and `free_credits` (Free's credits, for older web builds) |
 | `POST /v1/billing/webhooks/razorpay` | Provider webhook (signature-verified); the events to register are under [Razorpay setup](#razorpay-setup). A full refund ends Pro at once and cancels the subscription. |
 | `POST /v1/billing/reconcile` | Cron: re-check subscriptions against the provider |
@@ -140,7 +140,8 @@ Index errors are `{ "error": "..." }`, with a `requestId` on server-side failure
 ```json
 {
   "currency": "INR",
-  "price": 149,
+  "list_price": 299,
+  "price": 249,
   "credits": 200,
   "instant_alerts": true,
   "validity_days": 30,
@@ -206,7 +207,7 @@ Accounts, billing and AI are off until they are configured; each group is indepe
 | `GOOGLE_CLIENT_ID`/`_SECRET`, `GITHUB_CLIENT_ID`/`_SECRET` | OAuth sign-in | Per provider; an unconfigured provider redirects back with `provider_unavailable` instead of failing. |
 | `COOKIE_SECURE`, `COOKIE_SAMESITE` | accounts | Session cookie flags. `Secure` defaults to on when `NODE_ENV=production`. |
 | `RAZORPAY_KEY_ID`/`_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_PLAN_PRO_INR_MONTH`/`_QUARTER`, `RAZORPAY_PLAN_BASIC_INR_MONTH` | billing | Checkout answers `503` until the keys, the webhook secret and that plan's id are set; `GET /v1/billing/plans` lists only plans with an id. See [Razorpay setup](#razorpay-setup). The yearly plan is no longer sold; a subscription already on it keeps renewing until cancelled. |
-| `PRICE_INR_QUARTERLY` | billing | Legacy and unused: the price is the `PASS` constant in `src/saas/pricing.ts` (₹149, no GST: CareerAgent is not GST-registered). `PRICE_INR_*`, `LIST_PRICE_*`, `OFFER_PRICE_*` and `OFFER_ACTIVE` are no longer read; an order keeps the amount it was created at (`subscriptions.amount`). |
+| `PRICE_INR_QUARTERLY` | billing | Legacy and unused: the price is the `PASS` constant in `src/saas/pricing.ts` (₹249, no GST: CareerAgent is not GST-registered). `PRICE_INR_*`, `LIST_PRICE_*`, `OFFER_PRICE_*` and `OFFER_ACTIVE` are no longer read; an order keeps the amount it was created at (`subscriptions.amount`). |
 | `GEMINI_API_KEYS` (or `GEMINI_API_KEY`) | the AI layer | Comma list of Gemini API keys, server-side only. Every key x model is a slot: requests take the first model in the chain with a live slot, round-robin across keys. A 429 or 5xx cools a slot down for its `Retry-After` (default 20 s); a per-day quota 429 exhausts it until midnight Pacific (Gemini's RPD reset), 3 429s in a row for an hour, both kept in Redis; a rejected key (400 `API_KEY_INVALID`, 401, 403) or an unknown model (404) is retired. Every slot used up: `503 {code:'ai_unavailable'}`. Keys in one Google Cloud project share that project's quota, so extra keys only add capacity from other projects; Google's terms apply to how many projects you run. Keys never reach a log (last 4 characters at most). |
 | `GEMINI_MODELS` | the AI layer | The default chain (evaluate, drafts, tailoring, resume import), in preference order; default `gemini-3.5-flash-lite,gemini-3.1-flash-lite` (500 requests a day each on the free tier). `GEMINI_MODEL` and `GEMINI_MODEL_ANSWER` are no longer read. 2.5 Flash models run with thinking off; Gemini 3 models at their default (minimal) level. |
 | `GEMINI_MODELS_ANSWER`, `GEMINI_API_KEYS_ANSWER` (or `GEMINI_API_KEY_ANSWER`) | the AI layer | The answer chain (`/v1/ai/draft-answer`, `/v1/ai/autofill-map`), default `gemma-4-26b-a4b-it,gemma-4-31b-it` (14,400 requests a day each on the free tier), followed by the default chain. Its own keys are optional (default: the default keys). A `gemma-*` model is called without JSON mode or a thinking budget; the reply's JSON is found inside a code fence or prose. **Free tier and user data:** on the Gemini API free tier Google may use the content sent (profile, resume text, postings, form labels) to improve its products, and human reviewers may read it. Running on it is the owner's informed choice during the beta, stated in the web app's privacy policy; a billing-enabled key ends it. |
@@ -240,10 +241,10 @@ There is no database step. On every boot the API brings the schema up to date be
 
    | Plan | Period | Interval | Amount | Env |
    |---|---|---|---|---|
-   | Pro monthly (renewing; optional, the web sells only the one-time pass) | `monthly` | `1` | 14900 paise (`PASS.paise`) | `RAZORPAY_PLAN_PRO_INR_MONTH` |
+   | Pro monthly (renewing; optional, the web sells only the one-time pass) | `monthly` | `1` | 24900 paise (`PASS.paise`) | `RAZORPAY_PLAN_PRO_INR_MONTH` |
 
-   A plan cannot be edited: for a new price, create a new plan, change its env and `PASS.paise`. A renewing checkout whose plan charges another amount than `PASS.paise` is refused (503), so an old ₹249/₹299 plan cannot be used.
-   Note: One-time 30-day passes (`mode: 'once'`) are created as one-time Razorpay orders with the dynamic amount decided by `pricing.ts` (`PASS`, ₹149). No Razorpay plan IDs are needed for one-time passes.
+   A plan cannot be edited: for a new price, create a new plan, change its env and `PASS.paise`. A renewing checkout whose plan charges another amount than `PASS.paise` is refused (503), so an old ₹149/₹299 plan cannot be used.
+   Note: One-time 30-day passes (`mode: 'once'`) are created as one-time Razorpay orders with the dynamic amount decided by `pricing.ts` (`PASS`, ₹249). No Razorpay plan IDs are needed for one-time passes.
 2. **Webhook** (Account & Settings → Webhooks) to `https://<api>/v1/billing/webhooks/razorpay`, its secret in `RAZORPAY_WEBHOOK_SECRET`, with these events: `subscription.activated`, `subscription.charged`, `subscription.pending`, `subscription.halted`, `subscription.paused`, `subscription.resumed`, `subscription.cancelled`, `subscription.completed`, `subscription.updated` (applies a plan changed at Razorpay), `payment.captured` and `order.paid` (one-time payments whose confirm never arrived), `payment.failed`, `refund.processed`, `invoice.paid`.
 3. **Cron**: `CRON_TOKEN` and the daily reconcile below.
 

@@ -15,7 +15,7 @@ test('statusAfterReply moves forward only', () => {
   assert.equal(statusAfterReply('APPLIED', 'INTERVIEW'), 'INTERVIEWING');
   assert.equal(statusAfterReply('SAVED', 'ASSESSMENT'), 'INTERVIEWING');
   assert.equal(statusAfterReply('INTERVIEWING', 'OFFER'), 'OFFER');
-  assert.equal(statusAfterReply('APPLIED', 'REJECTION'), 'ARCHIVED');
+  assert.equal(statusAfterReply('APPLIED', 'REJECTION'), 'REJECTED');
   assert.equal(statusAfterReply('APPLIED', 'OTHER'), 'APPLIED');
   assert.equal(statusAfterReply('OFFER', 'INTERVIEW'), 'OFFER');
   assert.equal(statusAfterReply('ARCHIVED', 'OFFER'), 'ARCHIVED');

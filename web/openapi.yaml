@@ -2322,7 +2322,7 @@ paths:
         auto-renew (for cards and UPI that cannot hold a recurring mandate), and returns what
         Checkout.js needs to open (`subscription_id` or `order_id`). A subscription checkout the same
         account started for the same plan in the last 20 minutes is handed back instead of a new one.
-        Pro is the one paid plan (30 days, ₹149, 200 AI credits). `plus` and `basic` are still accepted
+        Pro is the one paid plan (30 days, ₹249, 200 AI credits). `plus` and `basic` are still accepted
         from older web builds and are bought as Pro. A paid account cannot buy again (`409 already_subscribed`),
         except one on an old Plus pass, which Pro replaces with no refund. USD answers `501` until Stripe ships.
       security:
@@ -2370,8 +2370,8 @@ paths:
                     example: rzp_live_xxxxxxxx
                   amount:
                     type: integer
-                    description: Major units (299 = INR 299).
-                    example: 299
+                    description: Major units (249 = INR 249).
+                    example: 249
                   currency:
                     type: string
                     example: INR
@@ -2556,7 +2556,7 @@ paths:
       summary: Pro Pass Price And What Credits Buy
       description: >
         Public, no auth, cached 30 s (`Cache-Control: public, max-age=30`). The price is decided server side
-        (src/saas/pricing.ts PASS: ₹149, 30 days; no offer, list price or early-joiner tier) and the credits are
+        (src/saas/pricing.ts PASS: ₹249, 30 days; LIST_PRICE_INR: ₹299) and the credits are
         CREDITS_PRO (200). `per_action` is the credit charge table
         (src/saas/credits.ts), the single source of truth for what one action costs. One-time pass, no GST.
       security: []
@@ -2570,7 +2570,8 @@ paths:
                 required: [currency, price, credits, validity_days, per_action]
                 properties:
                   currency: { type: string, enum: [INR] }
-                  price: { type: number, description: What a checkout started now charges for Pro., example: 149 }
+                  list_price: { type: number, description: Regular list price shown struck through when above price., example: 299 }
+                  price: { type: number, description: What a checkout started now charges for Pro., example: 249 }
                   credits: { type: integer, description: AI credits one pass includes. Passes bought earlier keep what they came with., example: 200 }
                   instant_alerts: { type: boolean, example: true }
                   validity_days: { type: integer, example: 30 }
@@ -2616,7 +2617,7 @@ paths:
                           enum: [INR]
                         amount:
                           type: integer
-                          example: 149
+                          example: 249
                   credits:
                     type: object
                     properties:
@@ -4114,7 +4115,7 @@ components:
         amount:
           type: number
           description: The amount paid, major units.
-          example: 149
+          example: 249
         currency:
           type: string
           example: INR

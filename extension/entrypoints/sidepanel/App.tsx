@@ -21,6 +21,8 @@ export const App: React.FC = () => {
   const snaps = React.useRef(new Map<number, Snap>());
   const scanSeq = React.useRef(0);
   const activeTab = React.useRef<number | null>(null);
+  const retryTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const autoRetriedUrl = React.useRef<string | null>(null);
   const [view, setView] = useState<ExtensionView>('job');
   const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
   const [connection, setConnection] = useState<Connection>({ mode: 'none' });
@@ -95,14 +97,30 @@ export const App: React.FC = () => {
       let sk: Snap['skills'] = null;
       const currentProfile = await getProfile();
       if (currentProfile.skills?.length) {
-        const m = await requestTab<{ matched: string[]; missing: string[] }>(id, { type: 'MATCH_SKILLS', skills: currentProfile.skills }, (await formFrame(id)) ?? undefined);
-        sk = m?.ok ? m.data : null;
+        const ff = (await formFrame(id)) ?? undefined;
+        const frames = ff !== undefined && ff !== 0 ? [0, ff] : [0];
+        const results = await Promise.all(
+          frames.map((frameId) => requestTab<{ matched: string[]; missing: string[] }>(id, { type: 'MATCH_SKILLS', skills: currentProfile.skills! }, frameId))
+        );
+        const okResults = results.filter((r): r is { ok: true; data: { matched: string[]; missing: string[] } } => Boolean(r?.ok && r.data));
+        if (okResults.length > 0) {
+          const matchedSet = new Set(okResults.flatMap((r) => r.data.matched));
+          const ordered = currentProfile.skills.map((s) => s.trim()).filter(Boolean);
+          sk = { matched: ordered.filter((s) => matchedSet.has(s)), missing: ordered.filter((s) => !matchedSet.has(s)) };
+        }
       }
       if (mine !== scanSeq.current) return; // a newer read has started (another tab, or the same tab after a navigation)
       const next: Snap = { url: tab.url, job: detected, skills: sk, signal: null, autofill: snap && snap.url === tab.url ? snap.autofill : IDLE };
       snaps.current.set(id, next);
       if (activeTab.current !== id) return; // the user moved on while this tab was read; its result waits in the cache
       setJob(detected); setSkills(sk); setSignal(null);
+      clearTimeout(retryTimer.current);
+      if ((detected.unrecognised || (sk && sk.matched.length === 0) || !sk) && autoRetriedUrl.current !== tab.url) {
+        autoRetriedUrl.current = tab.url;
+        retryTimer.current = setTimeout(() => {
+          if (activeTab.current === id) void scan(true);
+        }, 2000);
+      }
       request<CompanySignal | null>({ type: 'COMPANY_SIGNAL', company: detected.company }, 5000)
         .then((s) => { patchSnap(id, { signal: s }); if (activeTab.current === id) setSignal(s); })
         .catch(() => {});
@@ -119,13 +137,13 @@ export const App: React.FC = () => {
     // Full loads, and single-page sites that change the address without loading (the dashboard, company career pages).
     // A short wait lets the page draw the new posting before it is read.
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const later = () => { clearTimeout(timer); timer = setTimeout(() => scan(), 500); };
+    const later = () => { autoRetriedUrl.current = null; clearTimeout(retryTimer.current); clearTimeout(timer); timer = setTimeout(() => scan(), 500); };
     const onUpdated = (_id: number, info: { status?: string; url?: string }, tab?: { active?: boolean }) => {
       if (tab?.active !== false && (info.status === 'complete' || info.url)) later();
     };
     chrome.tabs.onActivated.addListener(later);
     chrome.tabs.onUpdated.addListener(onUpdated);
-    return () => { clearTimeout(timer); chrome.tabs.onActivated.removeListener(later); chrome.tabs.onUpdated.removeListener(onUpdated); };
+    return () => { clearTimeout(timer); clearTimeout(retryTimer.current); chrome.tabs.onActivated.removeListener(later); chrome.tabs.onUpdated.removeListener(onUpdated); };
   }, [scan]);
 
   const tracked = job ? apps.find((a) => (job.url && a.url === job.url) || (a.company.toLowerCase() === job.company.toLowerCase() && a.title.toLowerCase() === job.title.toLowerCase())) ?? null : null;

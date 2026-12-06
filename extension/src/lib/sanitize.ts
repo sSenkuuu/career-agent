@@ -32,7 +32,7 @@ const isoOr = (v: unknown, fallback?: string): string | undefined =>
   typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : fallback;
 
 const WORK_AUTH: ReadonlySet<string> = new Set<WorkAuthorizationStatus>(['INDIAN_CITIZEN', 'NEED_VISA_ABROAD', 'US_CITIZEN', 'GREEN_CARD', 'PERMANENT_RESIDENT', 'NEED_SPONSORSHIP', 'STUDENT_VISA', 'OTHER']);
-const STATUSES: ReadonlySet<string> = new Set<ApplicationStatus>(['SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'ARCHIVED']);
+const STATUSES: ReadonlySet<string> = new Set<ApplicationStatus>(['SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'REJECTED', 'ARCHIVED']);
 
 function experience(v: unknown, i: number): WorkExperience | null {
   if (!v || typeof v !== 'object') return null;

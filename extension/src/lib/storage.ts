@@ -326,7 +326,7 @@ export async function migrateLegacyData(): Promise<void> {
               location: a.location,
               url: a.jobUrl || '',
               atsProvider: a.atsType,
-              status: a.status === 'REJECTED' ? 'ARCHIVED' : a.status,
+              status: a.status === 'REJECTED' ? 'REJECTED' : a.status,
               appliedDate: a.appliedAt || now,
               followUpDate: a.followUpDate,
               notes: a.notes,

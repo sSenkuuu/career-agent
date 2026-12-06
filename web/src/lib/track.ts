@@ -247,23 +247,79 @@ export function reportClientError(errOrInfo: unknown, context?: Partial<ClientEr
 let errorTrackingInstalled = false;
 
 /**
- * Initializes global error listeners:
+ * Initializes global error listeners and active-tab engagement timing:
  * - window.onerror
  * - unhandledrejection
  * - window.fetch hook (for network failures and 5xx responses)
+ * - active visible-tab engagement heartbeat ('ping' with engaged_ms, 60s idle cutoff)
  * - visibilitychange and pagehide listeners to flush pending analytics events
  */
 export function initErrorTracking(): void {
   if (typeof window === 'undefined' || errorTrackingInstalled) return;
   errorTrackingInstalled = true;
 
+  const IDLE_MS = 60_000;
+  const PING_INTERVAL_MS = 30_000;
+  let lastActivityAt = Date.now();
+  let lastTickAt = Date.now();
+  let pendingEngagedMs = 0;
+
+  const sampleActive = (now = Date.now()) => {
+    const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
+    if (visible && now - lastActivityAt <= IDLE_MS) {
+      pendingEngagedMs += Math.min(Math.max(0, now - lastTickAt), IDLE_MS);
+    }
+    lastTickAt = now;
+  };
+
+  const emitPing = (minMs = 1000) => {
+    sampleActive();
+    if (pendingEngagedMs >= minMs) {
+      const ms = Math.min(300_000, Math.round(pendingEngagedMs));
+      pendingEngagedMs = 0;
+      track('ping', { engaged_ms: ms });
+    }
+  };
+
+  const markActivity = () => {
+    const now = Date.now();
+    sampleActive(now);
+    lastActivityAt = now;
+  };
+
+  for (const ev of ['pointerdown', 'keydown', 'scroll', 'wheel', 'touchstart'] as const) {
+    window.addEventListener(ev, markActivity, { passive: true });
+  }
+  window.addEventListener('focus', markActivity);
+
+  const pingTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      lastTickAt = Date.now();
+      return;
+    }
+    emitPing(1000);
+  }, PING_INTERVAL_MS);
+  if (typeof pingTimer === 'object' && pingTimer && 'unref' in pingTimer) {
+    (pingTimer as { unref?: () => void }).unref?.();
+  }
+
   // Flush remaining events when leaving page
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') void flushEvents();
+      if (document.visibilityState === 'hidden') {
+        emitPing(500);
+        void flushEvents();
+      } else {
+        const now = Date.now();
+        lastTickAt = now;
+        lastActivityAt = now;
+      }
     });
   }
-  window.addEventListener('pagehide', () => void flushEvents());
+  window.addEventListener('pagehide', () => {
+    emitPing(500);
+    void flushEvents();
+  });
 
   // 1. window.onerror
   window.addEventListener('error', (event: ErrorEvent) => {

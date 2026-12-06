@@ -442,12 +442,13 @@ export function mapStage(rawStage?: string | null): ApplicationStatus {
     return 'OFFER';
   }
 
-  // Archived / Rejected stages
-  if (
-    /^(rejected|reject|declined|not\s*selected|passed|ghosted|closed|archived|withdrawn|unsuccessful|denied)$/.test(
-      s
-    )
-  ) {
+  // Rejected stages
+  if (/^(rejected|reject|declined|not\s*selected|unsuccessful|denied)$/.test(s)) {
+    return 'REJECTED';
+  }
+
+  // Archived stages
+  if (/^(passed|ghosted|closed|archived|withdrawn)$/.test(s)) {
     return 'ARCHIVED';
   }
 
@@ -464,7 +465,10 @@ export function mapStage(rawStage?: string | null): ApplicationStatus {
   if (s.includes('offer')) {
     return 'OFFER';
   }
-  if (s.includes('reject') || s.includes('declined') || s.includes('archive')) {
+  if (s.includes('reject') || s.includes('declined')) {
+    return 'REJECTED';
+  }
+  if (s.includes('archive')) {
     return 'ARCHIVED';
   }
   if (s.includes('appl') || s.includes('submit')) {

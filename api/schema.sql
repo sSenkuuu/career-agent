@@ -624,7 +624,7 @@ CREATE TABLE IF NOT EXISTS user_pipeline (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id TEXT NOT NULL,
     job_id UUID REFERENCES jobs(id) ON DELETE SET NULL,
-    status TEXT NOT NULL CHECK (status IN ('SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'ARCHIVED')),
+    status TEXT NOT NULL CHECK (status IN ('SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'REJECTED', 'ARCHIVED')),
     applied_at TIMESTAMP WITH TIME ZONE,
     follow_up_at TIMESTAMP WITH TIME ZONE,
     followed_up BOOLEAN NOT NULL DEFAULT FALSE,
@@ -1115,12 +1115,14 @@ CREATE TABLE IF NOT EXISTS product_events (
     visitor_id UUID,
     country TEXT,
     region TEXT,
-    city TEXT
+    city TEXT,
+    ip TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_product_events_at ON product_events (at DESC);
 CREATE INDEX IF NOT EXISTS idx_product_events_user ON product_events (user_id, at DESC);
 CREATE INDEX IF NOT EXISTS idx_product_events_name ON product_events (name, at DESC);
 CREATE INDEX IF NOT EXISTS idx_product_events_visitor ON product_events (visitor_id, at DESC) WHERE visitor_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_product_events_ip_at ON product_events (ip, at DESC) WHERE ip IS NOT NULL;
 
 -- 0085_error_log: admin observability (src/errorLog.ts, src/cronRuns.ts).
 CREATE TABLE IF NOT EXISTS error_log (

@@ -7,7 +7,7 @@ Product rule this enforces: everything that does not call an AI model stays free
 ## 1. Conventions
 
 - Base URL: `https://api.careeragent.fyi` in production (`VITE_API_BASE_URL` overrides; the dev server proxies `/v1` same-origin). All paths below are under `/v1`.
-- Bodies are JSON (`content-type: application/json`) both ways. Times are ISO 8601 UTC strings. Money is in major units (`149` = ₹149) in responses, matching `PlanPrice.amount`; the server converts to paise/cents for providers.
+- Bodies are JSON (`content-type: application/json`) both ways. Times are ISO 8601 UTC strings. Money is in major units (`249` = ₹249) in responses, matching `PlanPrice.amount`; the server converts to paise/cents for providers.
 - Every request from the web app is `fetch(..., { credentials: 'include' })`.
 - Errors: non-2xx with body `{ "error": "<human sentence>", "code": "<machine_code>" }`. The client shows `error` verbatim, so write it for end users. `code` is optional for the client today but required from the server so the UI can branch later. `204` has no body.
 - Common codes:
@@ -266,7 +266,7 @@ The client merges `profile` into the stored profile; nothing about the resume is
 | Plan | Entitlements | Credits / period | Price (display) |
 |---|---|---|---|
 | Free | all four below, while the plan has credits | 10 a calendar month (UTC) | ₹0 |
-| Pro (the one paid plan) | the same four, plus background matching and match alerts | 200 per 30-day pass (`CREDITS_PRO`); a pass bought earlier keeps the credits it came with (Pro 400, Plus 200, stored per pass) | ₹149 for 30 days, one payment; USD later with Stripe |
+| Pro (the one paid plan) | the same four, plus background matching and match alerts | 200 per 30-day pass (`CREDITS_PRO`); a pass bought earlier keeps the credits it came with (Pro 400, Plus 200, stored per pass) | ₹249 for 30 days, one payment; USD later with Stripe |
 | Plus (no longer sold) | the same four, no alerts | 200 until its pass ends | none |
 
 Prices are the whole amount: no GST is charged. Credits are one weighted pool (`AI_CREDIT_WEIGHTS`); a call short of credits answers `402 out_of_credits { needed, left, resetsAt }`. The API's `openapi.yaml` is the reference for the session `usage.credits`, `GET /v1/billing/plans` (`plans[].plan`, `credits`, `weights`), checkout `mode: 'once'` and `POST /v1/billing/change-plan`.

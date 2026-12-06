@@ -120,12 +120,14 @@ export const JobView: React.FC<JobViewProps> = ({ job, loading, onRescan, onRemo
             </p>
             <div className="mt-1.5 flex flex-wrap gap-1">
               {skills.matched.slice(0, 8).map((s) => (
-                <Chip key={s} tone="good">
+                <Chip key={s} tone="good" title={s}>
                   {s}
                 </Chip>
               ))}
               {skills.missing.slice(0, 4).map((s) => (
-                <Chip key={s}>{s}</Chip>
+                <Chip key={s} title={s}>
+                  {s}
+                </Chip>
               ))}
             </div>
           </div>

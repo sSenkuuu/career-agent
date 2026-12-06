@@ -85,6 +85,37 @@ export async function attachResume(doc: Document, resume: ResumeSource | null | 
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+function matchTerm(text: string, term: string): boolean {
+  const s = term.trim().toLowerCase();
+  if (!s) return false;
+  const startB = /^[a-z0-9]/i.test(s) ? '\\b' : '';
+  const endB = /[a-z0-9]$/i.test(s) ? '\\b' : '';
+  return new RegExp(`${startB}${escapeRe(s)}${endB}`).test(text);
+}
+
+function skillCandidates(raw: string): string[] {
+  const skill = raw.trim();
+  if (!skill) return [];
+  const out: string[] = [skill];
+  const parenIdx = skill.indexOf('(');
+  const outside = (parenIdx >= 0 ? `${skill.slice(0, parenIdx)} ${skill.slice(skill.lastIndexOf(')') + 1)}` : skill).trim();
+  if (outside && outside !== skill) out.push(outside);
+  for (const part of outside.split(/\s+\/\s+|\s*,\s*/)) {
+    const p = part.trim();
+    if (p.length >= 2 && p !== skill && p !== outside) out.push(p);
+  }
+  const inParens = skill.match(/\(([^)]+)\)/);
+  if (inParens) {
+    for (const part of inParens[1].split(/[,/|;]+/)) {
+      const p = part.trim();
+      if (p.length >= 2 && !/\s/.test(p) && (/^[A-Z0-9+#.-]{2,}$/.test(p) || /[+#./]/.test(p))) {
+        out.push(p);
+      }
+    }
+  }
+  return Array.from(new Set(out));
+}
+
 /** Which of the candidate's skills the page mentions. No tokens, just text. */
 export function matchSkills(doc: Document, skills: string[]): { matched: string[]; missing: string[] } {
   const body = doc.body as HTMLElement | null;
@@ -94,9 +125,8 @@ export function matchSkills(doc: Document, skills: string[]): { matched: string[
   for (const raw of skills) {
     const skill = raw.trim();
     if (!skill) continue;
-    const boundary = /^[a-z0-9]/i.test(skill) && /[a-z0-9]$/i.test(skill);
-    const re = new RegExp(boundary ? `\\b${escapeRe(skill.toLowerCase())}\\b` : escapeRe(skill.toLowerCase()));
-    (re.test(text) ? matched : missing).push(skill);
+    const hit = skillCandidates(skill).some((c) => matchTerm(text, c));
+    (hit ? matched : missing).push(skill);
   }
   return { matched, missing };
 }

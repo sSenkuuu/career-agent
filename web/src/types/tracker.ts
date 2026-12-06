@@ -1,4 +1,4 @@
-export type ApplicationStatus = 'SAVED' | 'APPLIED' | 'INTERVIEWING' | 'OFFER' | 'ARCHIVED';
+export type ApplicationStatus = 'SAVED' | 'APPLIED' | 'INTERVIEWING' | 'OFFER' | 'REJECTED' | 'ARCHIVED';
 
 export type ReplyType = 'INTERVIEW' | 'ASSESSMENT' | 'REJECTION' | 'OFFER' | 'OTHER';
 
@@ -29,7 +29,7 @@ export interface TrackedApplication {
   updatedAt: string;
 }
 
-export const STATUS_ORDER: ApplicationStatus[] = ['SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'ARCHIVED'];
+export const STATUS_ORDER: ApplicationStatus[] = ['SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'REJECTED', 'ARCHIVED'];
 
 /**
  * The single source of status presentation: a pastel pill with a saturated dot, ink text always.
@@ -39,5 +39,6 @@ export const STATUS_CONFIG: Record<ApplicationStatus, { label: string; dot: stri
   APPLIED: { label: 'Applied', dot: 'bg-dot-blue', text: 'text-foreground', bar: 'bg-dot-blue', pill: 'bg-tint-blue' },
   INTERVIEWING: { label: 'Interviewing', dot: 'bg-dot-lavender', text: 'text-foreground', bar: 'bg-dot-lavender', pill: 'bg-tint-lavender' },
   OFFER: { label: 'Offer', dot: 'bg-dot-green', text: 'text-foreground', bar: 'bg-dot-green', pill: 'bg-tint-green' },
+  REJECTED: { label: 'Rejected', dot: 'bg-dot-pink', text: 'text-foreground', bar: 'bg-dot-pink', pill: 'bg-tint-pink' },
   ARCHIVED: { label: 'Archived', dot: 'bg-line-strong', text: 'text-muted-foreground', bar: 'bg-line-strong', pill: 'bg-muted' },
 };

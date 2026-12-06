@@ -48,8 +48,13 @@ export const Toggle: React.FC<{ label: string; hint?: string; checked: boolean; 
   </label>
 );
 
-export const Chip: React.FC<{ tone?: 'neutral' | 'good' | 'accent'; children: React.ReactNode }> = ({ tone = 'neutral', children }) => (
-  <span className={`inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium text-foreground ${tone === 'good' ? 'bg-[#dff5e8] dark:bg-[#163526]' : tone === 'accent' ? 'bg-[#e1ecfd] dark:bg-[#1d2a44]' : 'bg-muted'}`}>{children}</span>
+export const Chip: React.FC<{ tone?: 'neutral' | 'good' | 'accent'; title?: string; children: React.ReactNode }> = ({ tone = 'neutral', title, children }) => (
+  <span
+    title={title}
+    className={`inline-flex max-w-full min-h-5 items-center rounded-full px-2 py-0.5 text-[11px] leading-4 font-medium text-foreground ${tone === 'good' ? 'bg-[#dff5e8] dark:bg-[#163526]' : tone === 'accent' ? 'bg-[#e1ecfd] dark:bg-[#1d2a44]' : 'bg-muted'}`}
+  >
+    <span className="truncate">{children}</span>
+  </span>
 );
 
 export const Empty: React.FC<{ title: string; body?: string; action?: React.ReactNode; icon?: React.ReactNode }> = ({ title, body, action, icon }) => (

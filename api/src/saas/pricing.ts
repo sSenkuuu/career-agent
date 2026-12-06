@@ -8,7 +8,8 @@ import { CREDITS_PRO, creditWeights, type CreditKind } from './credits';
  * is charged. Plus (and the earlier 249/299 Pro) are no longer sold; their passes keep working until their period ends
  * (billing.ts getSubscription) and an order keeps the amount it was created at (subscriptions.amount).
  */
-export const PASS = { plan: 'pro' as const, name: 'Pro', paise: 14900, days: 30 };
+export const PASS = { plan: 'pro' as const, name: 'Pro', paise: 24900, days: 30 };
+export const LIST_PRICE_INR = 299;
 
 /** Days a pass lasts as the pricing page states it (billing.ts grants exactly this many days). */
 export const VALIDITY_DAYS = PASS.days;
@@ -30,6 +31,7 @@ export function pricingPayload() {
   return {
     currency: 'INR' as const,
     // The one pass. Older web builds read price/credits straight off the body (and `early`/`list` when present).
+    list_price: LIST_PRICE_INR,
     price: passRupees(),
     credits: CREDITS_PRO,
     instant_alerts: true,

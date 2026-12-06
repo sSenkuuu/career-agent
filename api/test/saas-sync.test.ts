@@ -85,9 +85,11 @@ describe('account sync', () => {
     expect((await call('PUT', `/v1/pipeline/${jobId}`, a.cookie, { item: { ...item, status: 'APPLIED' } })).statusCode).toBe(200);
     expect((await call('PUT', `/v1/pipeline/${jobId}`, b.cookie, { item: { ...item, status: 'INTERVIEWING' } })).statusCode).toBe(200);
     expect((await call('PUT', '/v1/pipeline/app_1_x', a.cookie, { item: { company: 'Elsewhere', title: 'SRE', status: 'SAVED' } })).statusCode).toBe(200);
+    expect((await call('PUT', '/v1/pipeline/app_rej_x', a.cookie, { item: { company: 'NopeCorp', title: 'Dev', status: 'REJECTED' } })).statusCode).toBe(200);
 
     const list = (await call('GET', '/v1/pipeline', a.cookie)).json().items;
-    expect(list).toHaveLength(2);
+    expect(list).toHaveLength(3);
+    expect(list.find((i: any) => i.id === 'app_rej_x')).toMatchObject({ status: 'REJECTED' });
     expect(list.find((i: any) => i.id === jobId)).toMatchObject({ ...item, status: 'APPLIED', jobId, followedUp: false });
     expect(list.find((i: any) => i.id === 'app_1_x').jobId).toBeUndefined();
 
@@ -98,7 +100,7 @@ describe('account sync', () => {
     // Another user's entry is not reachable, and a delete is idempotent.
     expect((await call('DELETE', `/v1/pipeline/${jobId}`, a.cookie)).statusCode).toBe(204);
     expect((await call('DELETE', `/v1/pipeline/${jobId}`, a.cookie)).statusCode).toBe(204);
-    expect((await call('GET', '/v1/pipeline', a.cookie)).json().items).toHaveLength(1);
+    expect((await call('GET', '/v1/pipeline', a.cookie)).json().items).toHaveLength(2);
     expect((await call('GET', '/v1/pipeline', b.cookie)).json().items).toHaveLength(1);
   });
 

@@ -69,7 +69,7 @@ export default defineBackground(() => {
       const now = new Date();
       const dueCount = settings.notificationsEnabled
         ? apps.filter((app) => {
-            if (app.status === 'ARCHIVED' || app.status === 'OFFER') return false;
+            if (app.status === 'ARCHIVED' || app.status === 'REJECTED' || app.status === 'OFFER') return false;
             if (!app.followUpDate || app.followedUp) return false;
             return new Date(app.followUpDate) <= now;
           }).length

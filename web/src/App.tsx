@@ -184,6 +184,7 @@ function App() {
 
                         <Route path="/pipeline" element={<RequireAccount what="pipeline"><Pipeline tab="board" /></RequireAccount>} />
                         <Route path="/pipeline/followups" element={<RequireAccount what="pipeline"><Pipeline tab="followups" /></RequireAccount>} />
+                        <Route path="/pipeline/rejected" element={<RequireAccount what="pipeline"><Pipeline tab="rejected" /></RequireAccount>} />
                         <Route path="/pipeline/stats" element={<RequireAccount what="pipeline"><Pipeline tab="stats" /></RequireAccount>} />
                         <Route path="/tracker" element={<Navigate to="/pipeline" replace />} />
                         <Route path="/applications" element={<Navigate to="/pipeline" replace />} />

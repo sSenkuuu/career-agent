@@ -5,6 +5,7 @@ export const STATUS_LABELS: Record<ApplicationStatus, string> = {
   APPLIED: 'Applied',
   INTERVIEWING: 'Interviewing',
   OFFER: 'Offer',
+  REJECTED: 'Rejected',
   ARCHIVED: 'Archived',
 };
 
@@ -13,5 +14,6 @@ export const STATUS_DOT: Record<ApplicationStatus, string> = {
   APPLIED: 'bg-primary',
   INTERVIEWING: 'bg-status-interviewing',
   OFFER: 'bg-status-interviewing ring-2 ring-status-interviewing/30',
+  REJECTED: 'bg-status-rejected',
   ARCHIVED: 'bg-border',
 };

@@ -27,9 +27,17 @@ export async function eventRoutes(app: FastifyInstance) {
       const ipHash = hashClientIp(clientIp(request));
       const userId = await who(request);
       if (await allowed(ipHash, EVENTS_PER_MIN, 'events') && (!userId || await allowed(userId, EVENTS_PER_MIN, 'events-user'))) {
+        const ip = clientIp(request);
         for (const e of events.slice(0, 20)) {
           if (e && typeof e.name === 'string' && EVENT_NAMES.has(e.name) && e.name !== 'client_error' && e.name !== 'api_error') {
-            emit({ name: e.name, userId, props: e.props, route: e.route, req: request });
+            let props = e.props;
+            if (e.name === 'ping') {
+              const rawMs = e.props && typeof e.props === 'object' ? Number((e.props as Record<string, unknown>).engaged_ms) : 0;
+              const ms = Number.isFinite(rawMs) ? Math.min(300_000, Math.max(0, Math.round(rawMs))) : 0;
+              if (ms < 500) continue;
+              props = { engaged_ms: ms };
+            }
+            emit({ name: e.name, userId, props, route: e.route, req: request, ip });
           }
         }
       }

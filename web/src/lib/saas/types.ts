@@ -60,6 +60,7 @@ export type CreditWeights = Record<'evaluate' | 'evaluate_bulk' | 'draft' | 'tai
 export interface Pricing {
   currency: 'INR';
   validity_days: number;
+  list_price?: number;
   price: number;
   credits: number;
   instant_alerts?: boolean;
