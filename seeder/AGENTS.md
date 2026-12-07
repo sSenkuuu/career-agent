@@ -33,7 +33,7 @@ node --test tests/providers/*.test.mjs tests/detail/*.test.mjs tests/*.test.mjs 
 ```
 Self-host: `TEST_DATABASE_URL=<throwaway pg> venv/bin/python -m pytest -q tests/test_selfhost.py` (each test creates and drops its own schema; without the variable only the pure tests run).
 Offline only: fixtures live in `tests/fixtures/`. `TEST_DATABASE_URL` enables the Postgres write test in `tests/test_seeder.py`: point it at a throwaway database, never the live one. CI runs only `tests/providers/*.test.mjs` and `tests/test_seeder.py`.
-Known failing on main (Nov 2026): `test_measure_script_with_mocked_call`, `test_global_flag AiSample` (expects a 2% AI sample; the default is now 1), the two offline-canary tests (tech-mahindra rule canary); node: two eightfold routing tests and two bel-notices tests.
+Known failing on main (Nov 2026): `test_measure_script_with_mocked_call`, `test_global_flag AiSample` (expects a 2% AI sample; the default is now 1), the two offline-canary tests (tech-mahindra rule canary);
 
 ## Conventions and gotchas
 - Provider layer change = update `tests/providers` or `tests/detail` fixtures; JD site fixes are rule files in `config/jd_rules/` (README "JD rules").
