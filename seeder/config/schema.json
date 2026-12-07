@@ -147,7 +147,7 @@
         "provider_lookup": {
           "type": "object", "additionalProperties": false, "required": ["provider", "key_fields", "value_field"],
           "properties": {
-            "provider": {"type": "string"},
+            "provider": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1}]},
             "key_fields": {"type": "array", "items": {"type": "string"}},
             "value_field": {"type": "string"},
             "value_param": {"type": "string"}
