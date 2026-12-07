@@ -200,7 +200,9 @@ export default {
     const maxNotices = Number(entry?.max_notices || ctx?.maxNotices || DEFAULT_MAX_NOTICES);
     const probing = Number(ctx?.maxPages) > 0;
     const limit = probing ? Math.min(3, maxNotices) : maxNotices;
-    const now = Date.now();
+    // Injectable for tests (cf. bhel-notices): a frozen "now" keeps the
+    // fixture's fixed closing dates open instead of rotting as dates pass.
+    const now = Number(entry?.now || ctx?.now || Date.now());
 
     let html;
     if (typeof ctx?.fetchText === 'function') {
