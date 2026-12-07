@@ -162,10 +162,6 @@ jobs:
       - name: node tests
         run: |
           node --test \
-            --test-skip-pattern "eightfold: position_details on the branded host" \
-            --test-skip-pattern "career-site platform detailers route by tenant host" \
-            --test-skip-pattern "bel-notices: fetch formats jobs" \
-            --test-skip-pattern "bel-notices: probe mode caps" \
             tests/providers/*.test.mjs tests/detail/*.test.mjs tests/*.test.mjs
 
   extension:
