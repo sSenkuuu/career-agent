@@ -70,7 +70,7 @@ Each indexed document corresponds to an active, visible job posting:
 
 ### Rollout of the faceting settings (no reindex)
 
-The faceting change touches no filterable attribute, so no document is re-indexed; Meilisearch only rebuilds its small facet-order structures in the background. On the first boot of the new API, `applyMeiliSettings` sends one settings task. Check `GET /v1/admin/meili`: `settings_drift` must be `[]` afterwards. A later change to `MEILI_FILTERABLE_ATTRIBUTES` (a new filterable field) DOES reindex every document: do it in a quiet hour, expect `is_indexing: true` for a while, and leave `meili:sync:cursor` alone.
+The faceting change touches no filterable attribute, so no document is re-indexed; Meilisearch only rebuilds its small facet-order structures in the background. On the first boot of the new API, `applyMeiliSettings` sends one settings task. Verify `settings_drift` is `[]` in `career-agent-ops` Search diagnostics afterwards. A later change to `MEILI_FILTERABLE_ATTRIBUTES` (a new filterable field) DOES reindex every document: do it in a quiet hour, expect `is_indexing: true` for a while, and leave `meili:sync:cursor` alone.
 
 ### Facets and query operators
 
@@ -117,7 +117,7 @@ Salary, notice, `ats_provider`, `location` city and the named-city text fallback
 
 ## Observability
 
-- **Admin Endpoint**: `GET /v1/admin/meili` (requires admin auth) reports:
+- **Ops Endpoint**: `career-agent-ops` Search diagnostics report:
   ```json
   {
     "enabled": true,
@@ -133,7 +133,7 @@ Salary, notice, `ats_provider`, `location` city and the named-city text fallback
   }
   ```
   `settings_drift` lists each live index setting that differs from `desiredMeiliSettings()` as `{setting, expected, actual}`; `[]` is in step, `null` means the settings could not be read.
-- **Cron Observability**: `GET /v1/admin/cron-runs?job=meili-sync` and `GET /v1/admin/cron-runs?job=meili-reconcile`.
+- **Cron Observability**: inspect `cron_runs` for `meili-sync` and `meili-reconcile` in `career-agent-ops`.
 
 ## How to Rebuild the Index
 

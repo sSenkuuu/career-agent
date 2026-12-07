@@ -4,7 +4,7 @@ import { pool } from './db';
 /**
  * error_log (migration 0085): every 5xx / unhandled error (error handlers in app.ts and saas/index.ts, plus the onResponse
  * fallback for a 5xx sent without throwing), failed cron runs (cronRuns.ts) and POST /v1/client-errors. Read by
- * GET /v1/admin/errors. Never throws, never blocks the request; a failed insert is dropped.
+ * Read by career-agent-ops. Never throws, never blocks the request; a failed insert is dropped.
  * Secrets are redacted before anything is stored (redactBody / scrubSecrets); routes that carry resumes, profiles,
  * prompts, credentials or payments never store a body at all (NO_BODY_PREFIXES).
  */

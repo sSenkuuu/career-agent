@@ -37,7 +37,7 @@ Inside `Execution` the order is: fingerprint top-up, board sync, partition, long
 
 ### S2. Account lifecycle and deletion
 
-An account goes from signed-in to soft-deleted, then is purged after `DELETED_KEEP_DAYS = 90` (`api/src/saas/auth.ts`). Two routes start it: the admin one (`api/src/saas/admin.ts`) and the user's own `DELETE /v1/account` (`api/src/saas/account.ts`). The body must carry the account's own email as `confirm`, the route is rate limited to 5 per hour (wrong confirmations count), admin accounts are refused with 403, and it runs the same `deleteAccount()`, writes an `admin_audit` row `self_delete_account`, clears the session cookie and answers 204. `GET /v1/account/export` (also 5 per hour) returns the user's data as a download. Both are used by the web Account page.
+An account goes from signed-in to soft-deleted, then is purged after `DELETED_KEEP_DAYS = 90` (`api/src/saas/auth.ts`). It starts from the user's `DELETE /v1/account` (`api/src/saas/account.ts`) or the admin action in `career-agent-ops`. The body must carry the account's own email as `confirm`, the route is rate limited to 5 per hour (wrong confirmations count), admin accounts are refused with 403, and it runs the same `deleteAccount()`, writes an `admin_audit` row `self_delete_account`, clears the session cookie and answers 204. `GET /v1/account/export` (also 5 per hour) returns the user's data as a download. Both are used by the web Account page.
 
 ```mermaid
 stateDiagram-v2

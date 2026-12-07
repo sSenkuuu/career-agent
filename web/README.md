@@ -64,7 +64,6 @@ The dev server proxies `/v1` and `/api` to the job index API. To pair an unpacke
 | `npm run lint` | oxlint |
 | `npm test` | Unit tests in `scripts/*.test.ts` (Node 24) |
 | `npm run build:selfhost` | Self-hosted build (`VITE_APP_MODE=selfhosted`) to `dist/`: relative `/v1`, no sign-in, billing, marketing or third-party scripts |
-| `npm run build:admin` | Operator console build to `dist-admin/` (hosted service only; self-hosters do not need it) |
 | `npm run preview` | Serve the production build locally |
 | `node scripts/check-overflow.mjs` | Walks the main routes at 390px and 1280px, signed out and in, and fails on horizontal overflow |
 

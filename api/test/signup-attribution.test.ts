@@ -5,16 +5,12 @@ import { config } from '../src/config';
 import { pool } from '../src/db';
 import { flushEvents } from '../src/events';
 import { redis } from '../src/redis';
-import { _resetMetricsCache } from '../src/saas/adminAnalytics';
 
 const ORIGIN = 'http://localhost:5173';
 const CODE = 123456;
-const ADMIN = 'owner@example.com';
-const PX = { 'x-admin-proxy-token': 'proxy-secret-for-tests', 'x-admin-proxy-email': ADMIN };
 const json = { origin: ORIGIN, 'content-type': 'application/json' };
 const post = (url: string, body: unknown = {}, headers: Record<string, string> = {}) =>
   app.inject({ method: 'POST', url, headers: { ...json, ...headers }, payload: JSON.stringify(body) });
-const admin = (url: string) => app.inject({ method: 'GET', url, headers: { origin: ORIGIN, ...PX } });
 const vid = () => crypto.randomUUID();
 
 let n = 0;
@@ -51,13 +47,11 @@ async function oauthSignUp(provider: 'google' | 'github', profileEmail: string, 
 }
 
 beforeAll(async () => {
-  process.env.ADMIN_EMAILS = ADMIN;
-  process.env.ADMIN_PROXY_TOKEN = 'proxy-secret-for-tests';
   await app.ready();
   config.googleClientId = 'google-id'; config.googleClientSecret = 'google-secret';
   config.githubClientId = 'github-id'; config.githubClientSecret = 'github-secret';
 });
-beforeEach(async () => { _resetMetricsCache(); await pool.query('TRUNCATE users, email_codes, product_events CASCADE'); });
+beforeEach(async () => { await pool.query('TRUNCATE users, email_codes, product_events CASCADE'); });
 afterEach(() => vi.restoreAllMocks());
 
 const touch = (v: string) => ({ visitor_id: v, source: 'Reddit', medium: 'post', campaign: 'launch', landing: '/jobs?q=secret' });
@@ -110,46 +104,6 @@ describe('a new account keeps its first touch', () => {
   });
 });
 
-describe('admin Sources', () => {
-  const visit = (v: string, props: object, daysAgo = 1) =>
-    pool.query(`INSERT INTO product_events (name, props, visitor_id, at) VALUES ('visit', $1, $2, now() - make_interval(days => $3))`, [JSON.stringify(props), v, daysAgo]);
-  const mkUser = (source: string | null, medium: string | null = null, daysAgo = 1, deleted = false) =>
-    pool.query(`INSERT INTO users (email, email_verified, signup_source, signup_medium, created_at, deleted_at) VALUES ($1, TRUE, $2, $3, now() - make_interval(days => $4), $5)`,
-      [freshEmail(), source, medium, daysAgo, deleted ? new Date() : null]);
-  const sources = async (days = 30) => {
-    const res = await admin(`/v1/admin/visitors?days=${days}`);
-    expect(res.statusCode).toBe(200);
-    return Object.fromEntries(res.json().by_source.map((r: any) => [`${r.source}|${r.medium}|${r.campaign}`, [r.visitors, r.signups]]));
-  };
-
-  it('counts signups from the user rows, with no signup events at all; old users are unknown, not direct', async () => {
-    await visit(vid(), { utm_source: 'reddit', utm_medium: 'post' });
-    await visit(vid(), { utm_source: 'reddit', utm_medium: 'post' });
-    await visit(vid(), {});
-    await mkUser('reddit', 'post');
-    await mkUser('direct');
-    await mkUser(null); // created before attribution existed
-    await mkUser(null);
-    await mkUser('x', null, 45); // outside the window
-    await mkUser('reddit', 'post', 1, true); // deleted
-    expect(await sources()).toEqual({ 'reddit|post|': [2, 1], 'direct||': [1, 1], 'unknown||': [0, 2] });
-  });
-
-  it('a source with signups but no recorded visit still shows; the funnel signup step counts accounts', async () => {
-    await visit(vid(), { ref_host: 'google.com' });
-    await mkUser('news.ycombinator.com');
-    expect(await sources()).toEqual({ 'google.com||': [1, 0], 'news.ycombinator.com||': [0, 1] });
-    expect((await admin('/v1/admin/visitors?days=30')).json().funnel.find((f: any) => f.step === 'signup').visitors).toBe(1);
-  });
-
-  it('the Users list and a user carry the source', async () => {
-    await mkUser('reddit', 'post');
-    const list = (await admin('/v1/admin/users')).json().items;
-    expect(list[0]).toMatchObject({ signup_source: 'reddit', signup_medium: 'post' });
-    const one = await admin(`/v1/admin/users/${list[0].id}`);
-    expect(one.json().user).toMatchObject({ signup_source: 'reddit', signup_landing: null });
-  });
-});
 
 describe('bots do not count as visits', () => {
   const send = (ua: string | undefined) => post('/v1/events', { events: [{ name: 'visit', props: { utm_source: 'x' } }] }, { 'x-visitor-id': vid(), ...(ua ? { 'user-agent': ua } : {}) });

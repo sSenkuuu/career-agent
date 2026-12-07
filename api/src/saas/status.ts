@@ -4,14 +4,11 @@ import { redis } from '../redis';
 import { cronAuthorized } from './matching';
 import { recordCron } from '../cronRuns';
 import { geminiKeys } from './gemini-pool';
-import { requireAdmin } from './admin';
-import { SaasError } from './session';
 
 /**
  * The public status page. GET /v1/status/public is public (/v1/status is the older stats.ts probe, which exposes pool use, so it stays as is), cached 30 s, and carries only: component states, a 24 h bar per
  * component, and the owner's incident notes. Never hostnames, versions, counts, error text or host metrics.
  * POST /v1/cron/status-check (x-cron-token) records one status_checks row per component and prunes past 30 days.
- * Owner: POST /v1/admin/incidents, POST /v1/admin/incidents/:id/resolve (audited).
  */
 export type State = 'operational' | 'degraded' | 'outage';
 export type Check = { id: string; name: string; state: State; ms: number | null; note?: string };
@@ -138,7 +135,6 @@ export async function publicStatus() {
 let cached: { at: number; body: Awaited<ReturnType<typeof publicStatus>> } | null = null;
 export const resetStatusCache = () => { cached = null; };
 
-const SEVERITIES = ['info', 'minor', 'major'];
 
 export async function statusRoutes(app: FastifyInstance) {
   app.get('/v1/status/public', async (_request, reply) => {
@@ -155,38 +151,4 @@ export async function statusRoutes(app: FastifyInstance) {
     });
   });
 
-  app.post('/v1/admin/incidents', {
-    schema: {
-      body: {
-        type: 'object', required: ['title'],
-        properties: {
-          title: { type: 'string', minLength: 1, maxLength: 200 }, body: { type: 'string', maxLength: 4000 },
-          severity: { type: 'string', enum: SEVERITIES }, component: { type: 'string', enum: Object.keys(NAMES) },
-        },
-      },
-    },
-  }, async (request) => {
-    const admin = await requireAdmin(request);
-    const b = request.body as { title: string; body?: string; severity?: string; component?: string };
-    const { rows } = await pool.query(
-      `INSERT INTO incidents (title, body, severity, component) VALUES ($1, $2, $3, $4) RETURNING id::text`,
-      [b.title.trim(), b.body ?? '', b.severity ?? 'minor', b.component ?? null]
-    );
-    await pool.query('INSERT INTO admin_audit (admin_email, action, target, detail) VALUES ($1, $2, $3, $4::jsonb)', [
-      admin.email, 'create_incident', rows[0].id, JSON.stringify({ title: b.title, severity: b.severity ?? 'minor' }),
-    ]);
-    resetStatusCache();
-    return { ok: true, id: rows[0].id };
-  });
-
-  app.post('/v1/admin/incidents/:id/resolve', async (request) => {
-    const admin = await requireAdmin(request);
-    const id = (request.params as { id: string }).id;
-    if (!/^\d{1,18}$/.test(id)) throw new SaasError(404, 'not_found', 'No such incident.');
-    const r = await pool.query('UPDATE incidents SET resolved_at = now() WHERE id = $1 AND resolved_at IS NULL', [id]);
-    if (!r.rowCount) throw new SaasError(404, 'not_found', 'No such open incident.');
-    await pool.query('INSERT INTO admin_audit (admin_email, action, target, detail) VALUES ($1, $2, $3, $4::jsonb)', [admin.email, 'resolve_incident', id, '{}']);
-    resetStatusCache();
-    return { ok: true };
-  });
 }

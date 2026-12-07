@@ -40,7 +40,7 @@ const selfhostBuild = (): Plugin => ({
 // Dev only: the production API accepts requests from https://careeragent.fyi (CSRF origin check), so the proxy presents that origin and
 // sign-in works on http://localhost like on the site. Job search needs a browser that passed Turnstile, which localhost cannot; set
 // VITE_DEV_JWT in .env.local (a bearer issued by the API) to give the proxy one for search.
-// VITE_API_TARGET points the proxy at another API (a local one for testing admin writes); the default is production.
+// VITE_API_TARGET points the proxy at another API (e.g., a local dev server); the default is production.
 const devProxy = (jwt: string, target = 'https://api.careeragent.fyi'): ProxyOptions => ({
   target,
   changeOrigin: true,

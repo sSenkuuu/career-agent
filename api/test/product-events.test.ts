@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { config } from '../src/config';
 import app, { hashClientIp } from '../src/app';
 import { pool } from '../src/db';
 import { flushEvents } from '../src/events';
@@ -53,12 +54,18 @@ describe('product events', () => {
     expect((await rows())[0]).toMatchObject({ name: 'signup', user_id: null });
   });
 
-  it('GET /v1/admin/api-metrics is admin only and reports routes', async () => {
-    await app.inject({ method: 'GET', url: '/health' });
-    expect((await app.inject({ method: 'GET', url: '/v1/admin/api-metrics' })).statusCode).toBe(401);
-    const r = await app.inject({ method: 'GET', url: '/v1/admin/api-metrics?window=15', headers: { 'x-admin-proxy-token': PROXY, 'x-admin-proxy-email': 'owner@example.com' } });
-    expect(r.statusCode).toBe(200);
-    expect(r.json()).toMatchObject({ window: 15, totals: { count: expect.any(Number) }, routes: expect.any(Array) });
-    expect(r.json().routes.some((x: any) => x.route === '/health')).toBe(true);
+  it('GET /v1/cron/api-metrics requires x-cron-token and reports routes + open_breakers', async () => {
+    const prevCron = config.cronToken;
+    config.cronToken = 'cron-secret-metrics';
+    try {
+      await app.inject({ method: 'GET', url: '/health' });
+      expect((await app.inject({ method: 'GET', url: '/v1/cron/api-metrics' })).statusCode).toBe(404);
+      const r = await app.inject({ method: 'GET', url: '/v1/cron/api-metrics?window=15', headers: { 'x-cron-token': 'cron-secret-metrics' } });
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toMatchObject({ window: 15, totals: { count: expect.any(Number) }, routes: expect.any(Array), open_breakers: expect.any(Array) });
+      expect(r.json().routes.some((x: any) => x.route === '/health')).toBe(true);
+    } finally {
+      config.cronToken = prevCron;
+    }
   });
 });

@@ -1,13 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db';
 import { checkRateLimit } from '../redis';
-import { requireAdmin } from './admin';
-import { ruleCandidates } from './ai';
 import { requireUserOrExtension, SaasError } from './session';
 
 /**
  * Fields the extension's autofill could not fill, so the rules can be improved from data. POST /v1/extension/field-reports
- * (the extension's bearer, batches of up to 50) and the owner's reads, GET /v1/admin/autofill-reports. Structure only:
+ * (the extension's bearer, batches of up to 50). Structure only:
  * labels, control attributes, option labels. No values, no user id is stored. The server re-cleans every field, so a
  * modified client cannot store a query string or a typed value.
  */
@@ -58,12 +56,6 @@ export function cleanReport(r: unknown, version: string): CleanReport | null {
   return { ats, host, path: cleanPath(o.path), label, canonical, reason, field, version: clean(version, 20) };
 }
 
-const cell = (v: unknown) => {
-  if (v == null) return '';
-  let s = v instanceof Date ? v.toISOString() : Array.isArray(v) ? v.join(' | ') : String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
 
 export async function autofillReportRoutes(app: FastifyInstance) {
   app.post('/v1/extension/field-reports', {
@@ -96,61 +88,4 @@ export async function autofillReportRoutes(app: FastifyInstance) {
     return { accepted: seen.size, dropped: body.reports.length - seen.size };
   });
 
-  // Grouped by host + label, most reported first. ?ats=&reason=&host=&since=ISO&limit=&format=csv
-  app.get('/v1/admin/autofill-reports', async (request, reply) => {
-    await requireAdmin(request);
-    const q = request.query as Record<string, string | undefined>;
-    const where: string[] = [];
-    const params: unknown[] = [];
-    const add = (sql: string, v: unknown) => { params.push(v); where.push(sql.replace('?', `$${params.length}`)); };
-    if (q.ats) add('ats = ?', q.ats.toLowerCase());
-    if (q.reason) {
-      if (!REASON_SET.has(q.reason)) throw new SaasError(400, 'invalid_input', `reason must be one of ${REASONS.join(', ')}.`);
-      add('reason = ?', q.reason);
-    }
-    if (q.host) add('host = ?', q.host.toLowerCase());
-    if (q.since) {
-      const d = new Date(q.since);
-      if (Number.isNaN(d.getTime())) throw new SaasError(400, 'invalid_input', '`since` must be an ISO date.');
-      add('last_seen_at >= ?', d);
-    }
-    const limit = Math.min(Math.max(parseInt(q.limit ?? '', 10) || 100, 1), 1000);
-    if (q.group === 'pattern') {
-      // Top unresolved fields: per (ats, label, field type), what no rule placed (needs_user is by design, not a gap), and
-      // which key the AI chose for the same pattern. `rules` is the promotion evidence (see AUTOFILL_PROMOTE_*).
-      const { rows: patterns } = await pool.query(
-        `SELECT ats, label, field->>'type' AS type,
-                SUM(count) FILTER (WHERE reason NOT IN ('ai_mapped', 'needs_user'))::int AS unresolved,
-                SUM(count) FILTER (WHERE reason = 'ai_mapped')::int AS ai_resolved,
-                array_agg(DISTINCT canonical) FILTER (WHERE reason = 'ai_mapped' AND canonical <> '') AS ai_keys,
-                array_agg(DISTINCT reason ORDER BY reason) AS reasons, MAX(last_seen_at) AS last_seen
-         FROM autofill_reports ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-         GROUP BY ats, label, field->>'type'
-         HAVING SUM(count) FILTER (WHERE reason NOT IN ('ai_mapped', 'needs_user')) > 0
-         ORDER BY unresolved DESC, MAX(last_seen_at) DESC LIMIT ${limit}`,
-        params
-      );
-      reply.header('Cache-Control', 'no-store');
-      return { patterns, rules: await ruleCandidates(limit) };
-    }
-    const { rows } = await pool.query(
-      `SELECT host, label, MIN(ats) AS ats, SUM(count)::int AS count, MAX(last_seen_at) AS last_seen,
-              array_agg(DISTINCT reason ORDER BY reason) AS reasons,
-              array_agg(DISTINCT canonical) FILTER (WHERE canonical <> '') AS canonicals,
-              (array_agg(path ORDER BY last_seen_at DESC))[1] AS path,
-              (array_agg(field ORDER BY last_seen_at DESC))[1] AS field,
-              (array_agg(ext_version ORDER BY last_seen_at DESC))[1] AS ext_version
-       FROM autofill_reports ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-       GROUP BY host, label ORDER BY SUM(count) DESC, MAX(last_seen_at) DESC LIMIT ${limit}`,
-      params
-    );
-    reply.header('Cache-Control', 'no-store');
-    if (q.format === 'csv') {
-      const cols = ['host', 'label', 'ats', 'count', 'reasons', 'canonicals', 'path', 'type', 'tag', 'role', 'autocomplete', 'name', 'id', 'required', 'options', 'ext_version', 'last_seen'];
-      const flat = rows.map((r) => ({ ...r, ...r.field, canonicals: r.canonicals ?? [], options: r.field?.options ?? [] }));
-      reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', 'attachment; filename="autofill-reports.csv"');
-      return [cols.join(','), ...flat.map((r) => cols.map((c) => cell((r as Record<string, unknown>)[c])).join(','))].join('\n') + '\n';
-    }
-    return { reports: rows };
-  });
 }

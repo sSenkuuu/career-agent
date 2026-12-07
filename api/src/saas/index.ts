@@ -1,16 +1,9 @@
 import type { FastifyError, FastifyInstance } from 'fastify';
 import { config } from '../config';
-import { adminRoutes } from './admin';
-import { adminOpsRoutes } from './adminOps';
+import { announcementRoutes } from './announcement';
 import { statusRoutes } from './status';
 
-import { adminExtraRoutes } from './adminExtras';
-import { adminAnalyticsRoutes } from './adminAnalytics';
-import { adminAiCostRoutes } from './adminAiCost';
-import { adminObsRoutes } from './adminObs';
-import { adminCostSettingsRoutes } from './costSettings';
 import { featureRoutes } from './features';
-import { adminCostSummaryRoutes } from './adminCostSummary';
 import { aiRoutes } from './ai';
 import { alertsRoutes } from './alerts';
 import { autofillReportRoutes } from './autofillReports';
@@ -19,8 +12,6 @@ import { billingRoutes } from './billing';
 import { pricingRoutes } from './pricing';
 import { digestRoutes } from './digest';
 import { mailRoutes } from './mail';
-import { adminMailRoutes } from './adminMail';
-import { adminNotificationRoutes } from './adminNotifications';
 import { notificationRoutes } from './notifications';
 import { feedbackRoutes } from './feedback';
 import { feedRoutes } from './feed';
@@ -29,7 +20,7 @@ import { nodeTokenRoutes } from './nodeTokens';
 import { profileRoutes } from './profile';
 import { pushRoutes } from './push';
 import { referralLinkRoutes } from './referralLinks';
-import { SaasError, applySessionRefresh, extensionBearer, peekUser, proxyAdmin } from './session';
+import { SaasError, applySessionRefresh, extensionBearer, peekUser } from './session';
 import { logRequestError } from '../errorLog';
 import { followRoutes } from './follows';
 import { searchRoutes } from './searches';
@@ -39,7 +30,7 @@ import { accountRoutes } from './account';
 import { telegramRoutes } from './telegram';
 import { resumeRoutes } from './resume';
 import { eventRoutes } from './events';
-import { adminApiMetricsRoutes } from './adminApiMetrics';
+import { cronApiMetricsRoutes } from './cronApiMetrics';
 import { SELFHOST } from '../selfhost/env';
 import { selfhostRoutes } from '../selfhost';
 
@@ -51,7 +42,7 @@ const DEFAULT_CODES: Record<number, string> = {
 /**
  * The SaaS account API (/v1/auth, /v1/account, /v1/billing, /v1/ai, /v1/profile,
  * /v1/matches, /v1/cron, /v1/digest, /v1/resumes, /v1/resume/render, /v1/documents, /v1/push, /v1/telegram, /v1/feed, /v1/config,
- * /v1/referrals/mine, /v1/feedback, /v1/admin/* (the owner's area, src/saas/admin.ts), and account sync: /v1/profile/details, /v1/pipeline, /v1/scores, /v1/drafts, /v1/answers,
+ * /v1/referrals/mine, /v1/feedback, and account sync: /v1/profile/details, /v1/pipeline, /v1/scores, /v1/drafts, /v1/answers,
  * /v1/account/import, DELETE /v1/account, GET /v1/account/export), as one
  * encapsulated plugin: its CSRF check, JSON parser and `{ error, code }`
  * error shape apply to these routes only.
@@ -85,10 +76,9 @@ export async function saasPlugin(app: FastifyInstance) {
     ) return;
     // The extension's bearer token (requireUserOrExtension) is never sent by a browser on its own, and a route that
     // accepts it then ignores the cookie: there is nothing to forge. The extension's origin is chrome-extension://.
-    // The dashboard's admin proxy (ADMIN_PROXY_TOKEN, private socket, no cookie) is server-to-server too.
     const origin = request.headers.origin;
     // Self-host: the root hook in src/selfhost already applied its Origin rule to every write.
-    if (SELFHOST) { /* checked */ } else if (request.url.startsWith('/v1/admin/') && proxyAdmin(request)) { /* no browser involved */ } else if (extensionBearer(request) === undefined && (!origin || !config.allowedOrigins.includes(origin))) {
+    if (SELFHOST) { /* checked */ } else if (extensionBearer(request) === undefined && (!origin || !config.allowedOrigins.includes(origin))) {
       throw new SaasError(403, 'csrf', 'This request was blocked for your security. Please reload the page and try again.');
     }
     const type = (request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
@@ -129,8 +119,6 @@ export async function saasPlugin(app: FastifyInstance) {
   await app.register(matchingRoutes);
   await app.register(digestRoutes);
   await app.register(mailRoutes);
-  await app.register(adminMailRoutes);
-  await app.register(adminNotificationRoutes);
   await app.register(notificationRoutes);
   await app.register(nodeTokenRoutes);
   await app.register(feedRoutes);
@@ -151,19 +139,12 @@ export async function saasPlugin(app: FastifyInstance) {
   });
 
   await app.register(feedbackRoutes);
-  await app.register(adminRoutes);
-  await app.register(adminOpsRoutes);
+  await app.register(announcementRoutes);
   await app.register(statusRoutes);
 
-  await app.register(adminExtraRoutes);
-  await app.register(adminApiMetricsRoutes);
+  await app.register(cronApiMetricsRoutes);
   await app.register(eventRoutes);
-  await app.register(adminAnalyticsRoutes);
-  await app.register(adminAiCostRoutes);
-  await app.register(adminObsRoutes);
-  await app.register(adminCostSettingsRoutes);
   await app.register(featureRoutes);
-  await app.register(adminCostSummaryRoutes);
   await app.register(searchRoutes);
   await app.register(followRoutes);
   await app.register(referralLinkRoutes);

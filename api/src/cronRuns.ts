@@ -4,7 +4,7 @@ import { logError } from './errorLog';
 
 /**
  * cron_runs (migration 0085): one row per cron / background run (alerts, digest, match, embed, purge-deleted,
- * rollup-stats, feed-snapshots, status-check), written by recordCron. Read by GET /v1/admin/cron-runs.
+ * rollup-stats, feed-snapshots, status-check), written by recordCron. Read by career-agent-ops.
  * status: 'ok' | 'error' (the run threw) | 'timeout' (a statement hit the statement timeout, SQLSTATE 57014, whether it
  * aborted the run or a per-user step swallowed it) | 'running'. Per-user failures the run survives are counted in
  * stats.errors and the first is kept in `error`; a timeout among them still makes the run 'timeout'.

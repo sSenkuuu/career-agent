@@ -15,7 +15,7 @@ For running a self-hosted install, start with [docs/ARCHITECTURE.md](../ARCHITEC
 | [04a API LLD: lifecycle, routes, auth](04a-api-lld-lifecycle-routes-auth.md) | How the API boots, the request hooks, the route map, auth and limits |
 | [04b API LLD: services, AI, billing](04b-api-lld-services-ai-billing.md) | Credits, the Gemini pool, resumes, billing, alerts |
 | [04c API LLD: jobs, search, ranking, SEO](04c-api-lld-jobs-search-ranking-seo.md) | Job feed, Meilisearch, stored ranking, crawler pages |
-| [05 Web LLD](05-web-lld.md) | The React app, its admin build, routes, storage and API calls |
+| [05 Web LLD](05-web-lld.md) | The React app, routes, storage and API calls |
 | [05b Extension LLD](05b-extension-lld.md) | The Chrome extension: modes, messaging, scan, autofill |
 | [06 Seeder LLD](06-seeder-lld.md) | Crawling, enrichment and the write to Postgres |
 | [08 Data Model](08-data-model.md) | Schema, migrations and entity relationships |

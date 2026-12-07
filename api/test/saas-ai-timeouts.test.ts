@@ -167,33 +167,3 @@ describe('request log and charge', () => {
   });
 });
 
-describe('GET /v1/admin/ai-usage', () => {
-  const PROXY = 'proxy-secret-for-tests';
-  const hdr = { 'x-admin-proxy-token': PROXY, 'x-admin-proxy-email': 'owner@example.com' };
-  it('groups tokens, latency and fallback rate, and is admin only', async () => {
-    process.env.ADMIN_EMAILS = 'owner@example.com';
-    process.env.ADMIN_PROXY_TOKEN = PROXY;
-    await app.ready();
-    await pool.query('TRUNCATE users, ai_requests CASCADE');
-    const u = (await pool.query(`INSERT INTO users (email) VALUES ('a@example.com') RETURNING id`)).rows[0].id;
-    const ins = (status: string, lat: number, attempts: number, thought: number, q: number) => pool.query(
-      `INSERT INTO ai_requests (id, user_id, feature, model, credits, tokens_in, tokens_out, thought_tokens, latency_ms, attempts, credits_q, status)
-       VALUES (gen_random_uuid(), $1, 'ai_evaluate', 'm-a', 1, 100, 10, $2, $3, $4, $5, $6)`, [u, thought, lat, attempts, q, status]);
-    await ins('ok', 1000, 1, 5, 2);
-    await ins('ok', 3000, 2, 5, 2);
-    await ins('upstream_error', 25000, 3, 0, 0);
-    expect((await app.inject({ method: 'GET', url: '/v1/admin/ai-usage' })).statusCode).toBeGreaterThanOrEqual(401);
-    const res = await app.inject({ method: 'GET', url: '/v1/admin/ai-usage?group=user', headers: hdr });
-    expect(res.statusCode).toBe(200);
-    const row = res.json().groups[0];
-    expect(row).toMatchObject({ group: 'a@example.com', requests: 3, ok: 2, failed: 1, tokens_in: 300, tokens_out: 30, thought_tokens: 10, credits: 1 });
-    expect(row.p50_latency_ms).toBe(3000);
-    expect(row.fallback_rate).toBeCloseTo(2 / 3);
-    expect((await app.inject({ method: 'GET', url: '/v1/admin/ai-usage?group=bogus', headers: hdr })).statusCode).toBe(400);
-    const d = await app.inject({ method: 'GET', url: `/v1/admin/users/${u}`, headers: hdr });
-    expect(d.json().tokens_30d).toMatchObject({ tokens_in: 300, thought_tokens: 10, requests: 3 });
-    const list = await app.inject({ method: 'GET', url: `/v1/admin/users/${u}/ai-requests?status=ok&limit=1`, headers: hdr });
-    expect(list.json()).toMatchObject({ has_more: true });
-    expect(list.json().requests).toHaveLength(1);
-  });
-});

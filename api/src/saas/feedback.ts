@@ -7,8 +7,7 @@ import { clientIp, requireUser, SaasError } from './session';
 /**
  * POST /v1/feedback: a bug, a bad job, an idea; signed in only (ca_session, so every report has an account and an email;
  * 401 otherwise). Stored in app_feedback (0029),
- * 10 per IP hash per hour (FEEDBACK_PER_HOUR). The owner's inbox (app_feedback merged with job_reports, triage) is in
- * adminOps.ts, /v1/admin/reports*.
+ * 10 per IP hash per hour (FEEDBACK_PER_HOUR). The owner's inbox (app_feedback merged with job_reports, triage) lives in career-agent-ops.
  */
 const KINDS = ['bug', 'job', 'idea', 'other'];
 const MAX_MESSAGE = 4000;

@@ -4,7 +4,7 @@
 - **Audience**: full-stack engineers.
 - **Source files**: `web/package.json`, `web/vite.config.ts`, `web/vite.admin.config.ts`, `web/scripts/build-content.mjs`, `web/src/App.tsx`, `web/src/admin/{main,Admin,api}.ts(x)`, `web/src/lib/{api,track,profileStorage,extensionBridge,beta,mode}.ts`, `web/src/lib/saas/{client,ai}.ts`, `web/src/context/AuthContext.tsx`, `web/src/pages/billing/{Checkout,Pricing}.tsx`, `web/public/_headers`, `web/public/_redirects`, `web/docs/ARCHITECTURE.md`.
 
-The folder builds two separate SPAs: the public app (static hosting behind a CDN) and an admin console served by the private ops tooling.
+The folder builds the public web app (static hosting behind a CDN and self-hosted nginx). The admin console lives separately in `career-agent-ops`.
 A post-build script prerenders legal, help, blog, skill-by-city and compare pages, plus a crawler stub for `/jobs`, `/companies`, `/skills`, `/insights`, `/pricing` and `/extension` (section 11).
 Candidate data lives in memory, not browser storage; the session is an HttpOnly cookie.
 The app talks to the Chrome extension through `chrome.runtime.sendMessage` (externally connectable).
@@ -14,18 +14,6 @@ The app talks to the Chrome extension through `chrome.runtime.sendMessage` (exte
 ## 1. Two builds
 
 Two Vite configs, selected by the npm script (`web/package.json`).
-
-| Parameter | Main app | Admin app |
-| --- | --- | --- |
-| Build command | `npm run build`: `tsc -b && vite build && node scripts/build-content.mjs` | `npm run build:admin`: `tsc -b && vite build --config vite.admin.config.ts && mv dist-admin/admin.html dist-admin/index.html` |
-| Config | `web/vite.config.ts` | `web/vite.admin.config.ts` |
-| HTML / TSX entry | `index.html`, `src/main.tsx` | `admin.html`, `src/admin/main.tsx` |
-| Base URL | `/` | `/admin/` |
-| Output | `dist/` | `dist-admin/` |
-| Public dir | `public/` | `publicDir: false` (public site assets are not copied) |
-| Dev proxy | `/v1` and `/api` to the production API or `VITE_API_TARGET`; the origin is rewritten; `VITE_DEV_JWT` is injected | `/v1` to `VITE_API_TARGET` |
-| Hosting | Static hosting behind the CDN | Served at `/admin/` by the private ops tooling, behind an access-controlled hostname |
-| Post-build | `scripts/build-content.mjs` | rename of `admin.html` |
 
 [INFERRED] Vite groups all `lucide-react` icons into one `icons` chunk (stated in `web/docs/ARCHITECTURE.md`; not re-checked in `vite.config.ts`).
 
@@ -37,13 +25,6 @@ flowchart TD
   Dist --> Script
   Script --> Dist
   Dist --> Static["Static hosting behind the CDN"]
-  Admin["src/admin/"] --> ViteAdmin["vite build admin config"]
-  ViteAdmin --> DistAdmin["dist-admin/"]
-  DistAdmin --> Ops["Private ops tooling serves /admin/"]
-```
-
-*The main app is built to static files for the CDN; the admin bundle is built separately and served by private ops tooling.*
-
 ## 2. Routes
 
 React Router (`react-router-dom` 7) in `web/src/App.tsx`. Production maps every non-static path to the SPA shell in `web/public/_redirects`.
@@ -101,16 +82,9 @@ React Router (`react-router-dom` 7) in `web/src/App.tsx`. Production maps every 
 
 Signed-in users with a profile are redirected from a bare `/jobs` to the For you view.
 
-### 2.5 Admin console (`dist-admin`)
+### 2.5 Admin console
 
-Mounted in `web/src/admin/main.tsx`; route `/admin/:tab?` (`web/src/admin/Admin.tsx`). The tabs are the `TABS` array: overview, activity, product, users, ai-usage, costs, errors, jobs, payments, referrals, reports, announcement, features, tasks, system, search, audit. Notable tabs:
-
-- **Search** (`AdminSearch.tsx`, `searchLogic.ts`): Postgres versus Meilisearch counts, lag, pending changes, queue and sync runs.
-- **Product**: a Visitors section (unique visitors, funnel, country, state and city tables) and a Sources table (`utm_source` or referrer host, campaign, visitors from first visits, signed up from the users' first-touch columns; accounts with none are `unknown`).
-- **Users**: a sortable users table, and a user page (`AdminUserPage.tsx`, `/admin/users/:id`) with tabs Activity, AI requests, Payments, Referrals and Uploads.
-- **Features**: feature flags (`AdminFeatures.tsx`, `/v1/admin/features`).
-
-The API answers 404 to non-admins and the console then shows the not-found page. Destructive admin actions use an in-page confirm dialog.
+Migrated to the private `career-agent-ops` repository.
 
 ## 3. Browser storage versus API
 
@@ -136,7 +110,6 @@ No candidate records (resume, applications, notes, profile) go to `localStorage`
 | local | `careeragent_draft_look` | resume layout choice | `web/src/pages/Drafts.tsx` |
 | local | `careeragent_extension_synced_at:<user>` | last extension sync time | `web/src/lib/profileStorage.ts` |
 | local | `careeragent_answers_uploaded:<user>` | answer bank imported flag | `web/src/lib/profileStorage.ts` |
-| local | `careeragent_admin_refresh` | admin refresh seconds | `web/src/admin/refresh.ts` |
 | local | `careeragent_deleted_application_ids` | legacy-migration key (excluded from the legacy-data check) | `web/src/lib/profileStorage.ts` |
 | local | `ca_next_steps:<userId>` | dismissed "next steps" rows | `web/src/lib/nextSteps.ts` |
 | local | LinkedIn notes store (last 24) | browser-only notes, listed in Documents | `web/src/lib/linkedinNotes.ts` |
@@ -150,7 +123,7 @@ No candidate records (resume, applications, notes, profile) go to `localStorage`
 
 ## 4. API call catalogue
 
-Clients: public `web/src/lib/api.ts`, `track.ts`, `statsApi.ts`; authenticated `web/src/lib/saas/client.ts`; admin `web/src/admin/api.ts`. Route semantics are in pages 04a to 04c.
+Clients: public `web/src/lib/api.ts`, `track.ts`, `statsApi.ts`; authenticated `web/src/lib/saas/client.ts`. Route semantics are in pages 04a to 04c.
 
 ### 4.1 Public endpoints
 
@@ -196,8 +169,7 @@ Natural-language query parsing is client-side (`web/src/lib/nlquery.ts`) and cal
 
 ### 4.3 Admin endpoints
 
-All in `web/src/admin/api.ts`; the API 404s non-admins. Main groups: overview, users (list, credits, pass, delete), referrals, jobs (detail, hide), companies (hide), payments, `run/:task`, audit, system, reports (list, update), announcement (get, set), activity feed, costs and cost settings, email, search status, visitors (with `by_source`), product metrics, user uploads and file URLs, and feature flags. Exact paths are the `/v1/admin/*` routes listed in page 04a.
-
+Admin endpoints and UI live in the private `career-agent-ops` repository.
 ## 5. Authentication and session
 
 1. Sign-in: `POST /v1/auth/email/start` with `{ email }` (`web/src/lib/saas/client.ts`); a 6-digit code is mailed; then `POST /v1/auth/email/verify` with `{ email, code }`. The email link goes to `/auth/callback?token=...` and calls the same verify route.

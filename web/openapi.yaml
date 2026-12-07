@@ -7,7 +7,7 @@ info:
     and distributed background seeder network.
 
     Features canonical SHA-256 fingerprinting, a separate community staging queue, full-text search,
-    and community reporting with admin review.
+    and community reporting.
 
     The index is anonymous but not open: reading or contributing takes a reader JWT, which
     `POST /v1/auth/session` issues for a Cloudflare Turnstile token, or the shared `x-api-key` of a
@@ -722,34 +722,6 @@ paths:
                   nl_search: { type: boolean }
                   similar_jobs: { type: boolean }
 
-  /v1/admin/features:
-    get:
-      summary: Read Owner Feature Settings
-      description: Admin only. Digest on/off, weekday (null = each user's own day) and size, natural-language search, similar jobs, and the first-tailor bonus. Includes `defaults`.
-      responses:
-        '200': { description: The settings. }
-        '404': { description: Not an admin. }
-    put:
-      summary: Update Owner Feature Settings
-      description: Admin only, audited as `update_features`. Send any subset; `digest_weekday` 0-6 or null, `digest_max_items` 1-50, `first_tailor_bonus_credits` a multiple of 0.25 from 0.25 to 20. 400 `invalid_input` otherwise.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                digest_enabled: { type: boolean }
-                digest_weekday: { type: integer, minimum: 0, maximum: 6, nullable: true }
-                digest_max_items: { type: integer, minimum: 1, maximum: 50 }
-                nl_search_enabled: { type: boolean }
-                similar_jobs_enabled: { type: boolean }
-                first_tailor_bonus_enabled: { type: boolean }
-                first_tailor_bonus_credits: { type: number }
-      responses:
-        '200': { description: The settings after the change. }
-        '400': { description: invalid_input. }
-        '404': { description: Not an admin. }
 
   /v1/jobs/{id}:
     get:
@@ -2147,91 +2119,11 @@ paths:
         '403': { description: Missing or foreign Origin (code csrf). }
         '429': { description: 'Too many reports (code rate_limited, Retry-After).' }
 
-  /v1/admin/reports:
-    get:
-      summary: The owner's inbox (feedback and job reports)
-      description: >
-        Newest first, app_feedback merged with job_reports, with triage status and `counts`. Reachable only through the
-        dashboard's admin proxy (x-admin-proxy-token); anything else, including a session cookie, is 401. Page with
-        `before` set to the last item's created_at; filter with `status`, `type`, `from`, `to`. Triage:
-        PATCH /v1/admin/reports/{source}/{id}, POST /v1/admin/reports/bulk, POST /v1/admin/reports/seen.
-      parameters:
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-        - { name: before, in: query, schema: { type: string, format: date-time } }
-      responses:
-        '200':
-          description: Reports.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        source: { type: string, enum: [feedback, job_report] }
-                        id: { type: string }
-                        created_at: { type: string, format: date-time }
-                        kind_or_reason: { type: string, description: "bug|job|idea|other, or dead_link|already_closed|spam_or_scam|incorrect_metadata" }
-                        message: { type: string, nullable: true }
-                        page_url: { type: string, nullable: true }
-                        user_email: { type: string, nullable: true }
-                        job:
-                          type: object
-                          nullable: true
-                          properties: { id: { type: string }, title: { type: string }, company: { type: string }, url: { type: string } }
-        '401': { description: Not the dashboard proxy (code unauthenticated). }
-
-  /v1/admin/live:
-    get:
-      summary: Real-time active users and signed-in sessions
-      description: Reachable only through the dashboard's admin proxy (x-admin-proxy-token). Active users from sessions and product events.
-      parameters:
-        - { name: window, in: query, schema: { type: integer, enum: [5, 30, 60], default: 5 } }
-      responses:
-        '200':
-          description: Active user count and recent users list.
-        '401': { description: Not the dashboard proxy. }
-
-  /v1/admin/activity-feed:
-    get:
-      summary: Cross-user activity feed
-      description: Reachable only through the dashboard's admin proxy (x-admin-proxy-token). Merges product_events, ai_requests, and applications.
-      parameters:
-        - { name: limit, in: query, schema: { type: integer, default: 50 } }
-        - { name: before, in: query, schema: { type: string } }
-        - { name: types, in: query, schema: { type: string } }
-      responses:
-        '200':
-          description: Feed items and next cursor.
-        '401': { description: Not the dashboard proxy. }
-
-  /v1/admin/metrics/product:
-    get:
-      summary: Product metrics, cohorts, retention, and funnel
-      description: Reachable only through the dashboard's admin proxy (x-admin-proxy-token). Cached 60 s.
-      responses:
-        '200':
-          description: Product analytics snapshot.
-        '401': { description: Not the dashboard proxy. }
-
-  /v1/admin/api-metrics:
-    get:
-      summary: In-process Fastify API metrics per route template
-      description: Reachable only through the dashboard's admin proxy (x-admin-proxy-token). In-memory ring buffer for last 24h.
-      parameters:
-        - { name: window, in: query, schema: { type: integer, enum: [15, 60, 1440], default: 60 } }
-      responses:
-        '200':
-          description: API metrics histogram and totals.
-        '401': { description: Not the dashboard proxy. }
 
   /v1/announcement:
     get:
       summary: The live site banner, or null
-      description: Public, cached 30 s. `null` when none is live. Set by the owner via PUT /v1/admin/announcement.
+      description: Public, cached 30 s. `null` when none is live. Set by the owner in `career-agent-ops`.
       responses:
         '200':
           description: The banner or null.

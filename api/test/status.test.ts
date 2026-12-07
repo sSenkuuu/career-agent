@@ -8,7 +8,6 @@ import { aiState, barOf, feedState, urState, recordChecks, resetStatusCache } fr
 (config as { cronToken: string }).cronToken = 'cron-test';
 const ORIGIN = 'http://localhost:5173';
 const json = { origin: ORIGIN, 'content-type': 'application/json' };
-const ADMIN = 'owner@example.com';
 
 let n = 0;
 async function user(email = `u${++n}-${Date.now()}@example.com`) {
@@ -22,8 +21,6 @@ const call = (cookie: string | null, method: 'GET' | 'POST' | 'PUT', url: string
   app.inject({ method, url, headers: { ...json, ...(cookie ? { cookie } : {}), ...extra }, payload: body === undefined ? undefined : JSON.stringify(body) });
 
 beforeAll(async () => {
-  process.env.ADMIN_EMAILS = ADMIN;
-  process.env.ADMIN_PROXY_TOKEN = 'proxy-secret-for-tests';
   await app.ready();
 });
 beforeEach(async () => {
@@ -86,32 +83,13 @@ describe('GET /v1/status', () => {
   });
 });
 
-describe('cron and admin routes', () => {
+describe('cron routes', () => {
   it('cron needs the token, then records one row per component', async () => {
     expect((await call(null, 'POST', '/v1/cron/status-check')).statusCode).toBe(404);
     const ok = await call(null, 'POST', '/v1/cron/status-check', undefined, { 'x-cron-token': 'cron-test' });
     expect(ok.statusCode).toBe(200);
     const { rows } = await pool.query('SELECT COUNT(*)::int AS n FROM status_checks');
     expect(rows[0].n).toBe(ok.json().recorded);
-  });
-
-  it('guards incident routes and audits the owner creating and resolving', async () => {
-    const plain = await user();
-    const px = { 'x-admin-proxy-token': 'proxy-secret-for-tests', 'x-admin-proxy-email': ADMIN };
-    for (const [m, url] of [['POST', '/v1/admin/incidents'], ['POST', '/v1/admin/incidents/1/resolve']] as const) {
-      expect((await call(null, m, url, { title: 'x' })).statusCode, 'signed out').toBe(401);
-      expect((await call(plain.cookie, m, url, { title: 'x' })).statusCode, 'non-admin').toBe(401);
-    }
-    const created = await call(null, 'POST', '/v1/admin/incidents', { title: 'Feed delayed', body: 'Pull is late.', severity: 'major', component: 'feed' }, px);
-    expect(created.statusCode).toBe(200);
-    const id = created.json().id;
-    expect((await call(null, 'POST', '/v1/admin/incidents', { title: 'x', severity: 'bogus' }, px)).statusCode).toBe(400);
-    expect((await call(null, 'POST', `/v1/admin/incidents/${id}/resolve`, undefined, px)).statusCode).toBe(200);
-    expect((await call(null, 'POST', `/v1/admin/incidents/${id}/resolve`, undefined, px)).statusCode).toBe(404);
-    const { rows } = await pool.query('SELECT action FROM admin_audit ORDER BY id');
-    expect(rows.map((r) => r.action)).toEqual(['create_incident', 'resolve_incident']);
-    const pub = (await call(null, 'GET', '/v1/status/public')).json();
-    expect(pub.incidents[0].resolved_at).not.toBeNull();
   });
 });
 

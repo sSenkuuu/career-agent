@@ -1,17 +1,39 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { config } from '../config';
-import { hashClientIp, isValidUuid, sanitizeText } from '../app';
+import { hashClientIp } from '../app';
 import { pool } from '../db';
 import { checkRateLimit } from '../redis';
-import { audit, grantAdminPass, requireAdmin } from './admin';
+import { CREDITS_PRO } from './credits';
+import type { PaidPlan } from './billing';
+import type { Pool, PoolClient } from 'pg';
+
+async function grantAdminPass(q: Pool | PoolClient, userId: string, days: number, idPrefix = 'admin', plan: PaidPlan = 'pro'): Promise<{ extended: boolean; subscriptionId: string }> {
+  const extended = await q.query(
+    `UPDATE subscriptions SET current_period_end = current_period_end + make_interval(days => $2::int), updated_at = now()
+     WHERE id = (SELECT id FROM subscriptions WHERE user_id = $1 AND provider = 'admin' AND plan = $3 AND status = 'active'
+                 AND current_period_end > now() ORDER BY current_period_end DESC LIMIT 1)
+     RETURNING id`,
+    [userId, days, plan]
+  );
+  if (extended.rowCount) return { extended: true, subscriptionId: extended.rows[0].id };
+  const ins = await q.query(
+    `INSERT INTO subscriptions (user_id, provider, provider_subscription_id, plan, status, interval, currency, amount,
+       current_period_start, current_period_end, cancel_at_period_end, once, credits)
+     VALUES ($1, 'admin', $2, $4, 'active', 'month', 'INR', 0, now(),
+       GREATEST(now(), COALESCE((SELECT MAX(current_period_end) FROM subscriptions WHERE user_id = $1 AND status = 'active'), now()))
+         + make_interval(days => $3::int), TRUE, TRUE, $5) RETURNING id`,
+    [userId, `${idPrefix}_${crypto.randomUUID()}`, days, plan, CREDITS_PRO]
+  );
+  return { extended: false, subscriptionId: ins.rows[0].id };
+}
 import { clientIp, requireUser, SaasError } from './session';
 
 /**
  * Owner-made referral links (migration 0041) and every user's friend link (0042). The owner puts
  * `${WEB_APP_URL}/r/<code>` in a post; the web page calls GET /v1/ref/:code (counts a click) and, signed in,
  * POST /v1/ref/:code/redeem, which grants a pass through the same code as the admin grant (grantAdminPass); a friend link (kind 'user') grants AI credits instead.
- * Admin side: /v1/admin/referrals*. One referral pass per user ever (referral_redemptions.user_id is unique).
+ * Admin management lives in career-agent-ops. One referral pass per user ever (referral_redemptions.user_id is unique).
  */
 const CLICK_DEDUPE_MIN = 30;
 const BOT_UA = /bot|crawl|spider|preview|facebookexternalhit|slack|discord|telegram|whatsapp|curl|wget|python|node-fetch|headless/i;
@@ -51,11 +73,6 @@ async function limited(request: FastifyRequest, bucket: string, max: number) {
 
 const LINK_COLS = 'id, code, note, plan, days, max_redemptions, expires_at, active, created_by, created_at';
 const urlOf = (code: string) => `${config.webAppUrl}/invite/${code}`;
-const linkId = (request: FastifyRequest) => {
-  const id = (request.params as { id: string }).id;
-  if (!isValidUuid(id)) throw new SaasError(404, 'not_found', 'Not found.');
-  return id;
-};
 
 /** The user's own invite link code, made on first use (one per user, the code never changes). */
 async function ensureUserLink(userId: string): Promise<string> {
@@ -161,7 +178,7 @@ export async function referralLinkRoutes(app: FastifyInstance) {
       );
       await client.query('COMMIT');
       if (reward) {
-        await audit({ email: 'system' }, 'referral_reward', reward.owner, { status: reward.status, credits: reward.credits, invitee: user.id, invitee_credits: inviteeCredits() }).catch(() => {});
+        await pool.query('INSERT INTO admin_audit (admin_email, action, target, detail) VALUES ($1, $2, $3, $4::jsonb)', ['system', 'referral_reward', reward.owner, JSON.stringify({ status: reward.status, credits: reward.credits, invitee: user.id, invitee_credits: inviteeCredits() })]).catch(() => {});
       }
       return friend ? { ok: true, credits: inviteeCredits(), by_friend: true } : { ok: true, days: l.days, plan: l.plan };
     } catch (e) {
@@ -186,135 +203,4 @@ export async function referralLinkRoutes(app: FastifyInstance) {
     return { code, url: urlOf(code), ...rows[0], invitee_credits: inviteeCredits(), inviter_credits: inviterCredits(), cap_credits: inviterCapCredits() };
   });
 
-  // ------------------------------------------------------------------ admin
-  app.get('/v1/admin/referrals', async (request, reply) => {
-    await requireAdmin(request);
-    const cols = `l.id, l.code, l.note, l.plan, l.days, l.max_redemptions, l.expires_at, l.active, l.created_by, l.created_at, l.kind,
-         (SELECT COUNT(*)::int FROM referral_clicks c WHERE c.link_id = l.id) AS clicks,
-         (SELECT COUNT(DISTINCT c.ip_hash)::int FROM referral_clicks c WHERE c.link_id = l.id) AS unique_clicks,
-         (SELECT MAX(c.at) FROM referral_clicks c WHERE c.link_id = l.id) AS last_click_at,
-         (SELECT COUNT(*)::int FROM referral_redemptions r WHERE r.link_id = l.id) AS redemptions,
-         (SELECT COUNT(*)::int FROM referral_redemptions r WHERE r.link_id = l.id AND ${PAID_AFTER}) AS conversions`;
-    const [links, users, totals] = await Promise.all([
-      pool.query(`SELECT ${cols} FROM referral_links l WHERE l.kind = 'admin' ORDER BY l.created_at DESC LIMIT 500`),
-      pool.query(
-        `SELECT ${cols}, u.email AS owner_email,
-           (SELECT COALESCE(SUM(r.reward_credits), 0)::int FROM referral_redemptions r WHERE r.link_id = l.id) AS credits_earned
-         FROM referral_links l LEFT JOIN users u ON u.id = l.owner_user_id WHERE l.kind = 'user'
-         ORDER BY redemptions DESC, clicks DESC LIMIT 50`
-      ),
-      pool.query(
-        `SELECT (SELECT COUNT(*)::int FROM referral_links WHERE kind = 'user') AS links,
-           (SELECT COUNT(*)::int FROM referral_clicks c JOIN referral_links l ON l.id = c.link_id WHERE l.kind = 'user') AS clicks,
-           COUNT(*)::int AS redemptions,
-           COUNT(*) FILTER (WHERE r.reward_status = 'granted')::int AS rewarded,
-           COALESCE(SUM(r.reward_credits), 0)::int AS credits_rewarded,
-           COUNT(*) FILTER (WHERE r.reward_status IS NOT NULL AND r.reward_status <> 'granted')::int AS rejected
-         FROM referral_redemptions r JOIN referral_links l ON l.id = r.link_id AND l.kind = 'user'`
-      ),
-    ]);
-    reply.header('Cache-Control', 'no-store');
-    return {
-      items: links.rows.map((r) => ({ ...r, url: urlOf(r.code) })),
-      user_links: users.rows.map((r) => ({ ...r, url: urlOf(r.code) })),
-      user_totals: totals.rows[0],
-    };
-  });
-
-  app.post('/v1/admin/referrals', {
-    schema: {
-      body: {
-        type: 'object', required: ['note', 'days'],
-        properties: {
-          note: { type: 'string', maxLength: 300 }, plan: { type: 'string', enum: ['basic', 'pro'] }, // always Pro; 'basic' from admin web builds before 0067
-          days: { type: 'integer', minimum: 1, maximum: 3650 }, max_redemptions: { type: ['integer', 'null'], minimum: 1, maximum: 1_000_000 },
-          expires_at: { type: ['string', 'null'], maxLength: 40 },
-        },
-      },
-    },
-  }, async (request, reply) => {
-    const admin = await requireAdmin(request);
-    const b = request.body as { note: string; plan?: string; days: number; max_redemptions?: number | null; expires_at?: string | null };
-    const note = sanitizeText(b.note).trim();
-    if (!note) throw new SaasError(400, 'invalid_input', 'A note is required, so you can tell the links apart.');
-    const expires = b.expires_at ? new Date(b.expires_at) : null;
-    if (expires && Number.isNaN(expires.getTime())) throw new SaasError(400, 'invalid_input', '`expires_at` must be a date.');
-    const { rows } = await pool.query(
-      `INSERT INTO referral_links (code, note, plan, days, max_redemptions, expires_at, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${LINK_COLS}`,
-      [newCode(), note, 'pro', b.days, b.max_redemptions ?? null, expires, admin.email]
-    );
-    await audit(admin, 'create_referral', rows[0].id, { code: rows[0].code, note, days: b.days, plan: rows[0].plan });
-    return reply.status(201).send({ code: rows[0].code, url: urlOf(rows[0].code), link: rows[0] });
-  });
-
-  app.patch('/v1/admin/referrals/:id', {
-    schema: {
-      body: {
-        type: 'object',
-        properties: {
-          note: { type: 'string', maxLength: 300 }, active: { type: 'boolean' },
-          max_redemptions: { type: ['integer', 'null'], minimum: 1, maximum: 1_000_000 }, expires_at: { type: ['string', 'null'], maxLength: 40 },
-        },
-      },
-    },
-  }, async (request) => {
-    const admin = await requireAdmin(request);
-    const id = linkId(request);
-    const b = request.body as { note?: string; active?: boolean; max_redemptions?: number | null; expires_at?: string | null };
-    const sets: string[] = [];
-    const params: unknown[] = [id];
-    const set = (col: string, v: unknown) => sets.push(`${col} = $${params.push(v)}`);
-    if (b.note !== undefined) {
-      const note = sanitizeText(b.note).trim();
-      if (!note) throw new SaasError(400, 'invalid_input', 'The note cannot be empty.');
-      set('note', note);
-    }
-    if (b.active !== undefined) set('active', b.active);
-    if (b.max_redemptions !== undefined) set('max_redemptions', b.max_redemptions);
-    if (b.expires_at !== undefined) {
-      const d = b.expires_at ? new Date(b.expires_at) : null;
-      if (d && Number.isNaN(d.getTime())) throw new SaasError(400, 'invalid_input', '`expires_at` must be a date.');
-      set('expires_at', d);
-    }
-    if (!sets.length) throw new SaasError(400, 'invalid_input', 'Nothing to change.');
-    const { rows } = await pool.query(`UPDATE referral_links SET ${sets.join(', ')} WHERE id = $1 RETURNING ${LINK_COLS}`, params);
-    if (!rows[0]) throw new SaasError(404, 'not_found', 'No such link.');
-    await audit(admin, 'update_referral', id, b as Record<string, unknown>);
-    return { link: { ...rows[0], url: urlOf(rows[0].code) } };
-  });
-
-  app.delete('/v1/admin/referrals/:id', async (request) => {
-    const admin = await requireAdmin(request);
-    const id = linkId(request);
-    const { rows } = await pool.query(`DELETE FROM referral_links WHERE id = $1 AND kind = 'admin' RETURNING code, note`, [id]); // clicks and redemption rows cascade; granted passes stay
-    if (!rows[0]) throw new SaasError(404, 'not_found', 'No such link.');
-    await audit(admin, 'delete_referral', id, { code: rows[0].code, note: rows[0].note });
-    return { ok: true };
-  });
-
-  app.get('/v1/admin/referrals/:id', async (request, reply) => {
-    await requireAdmin(request);
-    const id = linkId(request);
-    const { rows } = await pool.query(`SELECT ${LINK_COLS} FROM referral_links WHERE id = $1`, [id]);
-    if (!rows[0]) throw new SaasError(404, 'not_found', 'No such link.');
-    const [daily, redeemers] = await Promise.all([
-      pool.query(
-        `SELECT to_char(d, 'YYYY-MM-DD') AS day,
-           (SELECT COUNT(*)::int FROM referral_clicks c WHERE c.link_id = $1 AND c.at::date = d) AS clicks,
-           (SELECT COUNT(*)::int FROM referral_redemptions r WHERE r.link_id = $1 AND r.redeemed_at::date = d) AS redemptions
-         FROM generate_series(current_date - 29, current_date, '1 day') d ORDER BY d`, [id]
-      ),
-      pool.query(
-        `SELECT u.email, r.redeemed_at, (${PAID_AFTER}) AS paid
-         FROM referral_redemptions r JOIN users u ON u.id = r.user_id WHERE r.link_id = $1 ORDER BY r.redeemed_at DESC LIMIT 500`, [id]
-      ),
-    ]);
-    reply.header('Cache-Control', 'no-store');
-    return { link: { ...rows[0], url: urlOf(rows[0].code) }, daily: daily.rows, redeemers: redeemers.rows };
-  });
 }
-
-// A redeemer who later paid: a provider-paid subscription or a paid invoice dated after the redemption.
-const PAID_AFTER = `(EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id = r.user_id AND s.provider <> 'admin' AND s.status <> 'created' AND s.created_at > r.redeemed_at)
-  OR EXISTS (SELECT 1 FROM invoices i WHERE i.user_id = r.user_id AND i.provider <> 'admin' AND i.status = 'paid' AND i.issued_at > r.redeemed_at))`;

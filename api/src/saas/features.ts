@@ -1,7 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../db';
-import { audit, requireAdmin } from './admin';
-import { SaasError } from './session';
 
 /**
  * Owner-editable feature switches (admin dashboard > Features), one JSON row in app_settings (key 'features', no new table):
@@ -89,35 +87,4 @@ export async function featureRoutes(app: FastifyInstance) {
     return { nl_search: f.nl_search_enabled, similar_jobs: f.similar_jobs_enabled };
   });
 
-  app.get('/v1/admin/features', async (request, reply) => {
-    await requireAdmin(request);
-    reply.header('Cache-Control', 'no-store');
-    forgetFeatures();
-    return { ...(await loadFeatures()), defaults: DEFAULT_FEATURES };
-  });
-
-  app.put('/v1/admin/features', async (request, reply) => {
-    const admin = await requireAdmin(request);
-    let next: Partial<Features>;
-    try { next = validateFeatures(request.body); } catch (err) {
-      if (err instanceof FeaturesError) throw new SaasError(400, 'invalid_input', err.message);
-      throw err;
-    }
-    const keys = Object.keys(next);
-    if (!keys.length) throw new SaasError(400, 'invalid_input', 'Send at least one setting.');
-    forgetFeatures();
-    const before = await loadFeatures();
-    const after = { ...before, ...next };
-    await pool.query(
-      `INSERT INTO app_settings (key, value, updated_by) VALUES ('features', $1::jsonb, $2)
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`,
-      [JSON.stringify(after), admin.email]
-    );
-    await audit(admin, 'update_features', null, {
-      keys, before: Object.fromEntries(keys.map((k) => [k, (before as unknown as Record<string, unknown>)[k]])), after: Object.fromEntries(keys.map((k) => [k, (after as unknown as Record<string, unknown>)[k]])),
-    });
-    forgetFeatures();
-    reply.header('Cache-Control', 'no-store');
-    return { ...(await loadFeatures()), defaults: DEFAULT_FEATURES };
-  });
 }

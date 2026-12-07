@@ -11,7 +11,7 @@ The product is one public repository with four application folders and a few sha
 | Folder | Language and runtime | Entry point | Key directories | Design page |
 | --- | --- | --- | --- | --- |
 | `api/` | TypeScript, Node 24, Fastify | `node dist/index.js` (`api/Dockerfile`); LaTeX worker `dist/latex-worker.js` (the `latex` build target) | `src/` (app, config, db, redis, migrate), `src/saas/` (accounts, billing, AI, ranking, alerts), `src/search/`, `src/meili/`, `src/selfhost/`, `migrations/`, `docs/`, `test/` | 04a, 04b, 04c, 08 |
-| `web/` | TypeScript, React 19, Vite (package name `temp-app`) | `index.html`, `admin.html` | `src/`, `src/admin/` (17 tabs), `content/`, `scripts/` (build and unit tests), `public/` (`robots.txt`, `404.html`, `_redirects`), `openapi.yaml` | 05 |
+| `web/` | TypeScript, React 19, Vite (package name `temp-app`) | `index.html` | `src/`, `content/`, `scripts/` (build and unit tests), `public/` (`robots.txt`, `404.html`, `_redirects`), `openapi.yaml` | 05 |
 | `extension/` | TypeScript, WXT, Manifest V3 (version in `extension/package.json`) | `entrypoints/background.ts`, `entrypoints/content.ts`, `entrypoints/sidepanel` | `src/`, `store/`, `tests/` | 05b |
 | `seeder/` | Python 3.12 (`seeder/Dockerfile`) | `runner.py`; self-host: `selfhost_runner.py` | `fetcher/`, `extractor/`, `database/`, `config/`, `scripts/`, `sources/`, `providers*.json` | 06 |
 | `bridge/` | Node 18+, no dependencies | `bridge/bridge.mjs` | `bridge.test.mjs` | `docs/BRIDGE_SECURITY.md` |
@@ -44,7 +44,7 @@ flowchart TD
 | --- | --- | --- |
 | ATS | Applicant tracking system hosting a company's job board (Greenhouse, Lever, Workday and others). | `seeder/providers.json` |
 | Board / provider | One company's job listing source the seeder fetches. The catalog is split into tiers: curated providers (including official Indian government sources), enumerated providers, and a combined `all` tier. | page 06 |
-| Meilisearch | Search engine in front of the jobs index. The live index is India-only (`jobs_in`); other countries query the frozen world index `jobs`, with Postgres full-text only on failure. The admin Search tab compares its counts with Postgres. | `api/src/config.ts`; page 04c; ADR-023 |
+| Meilisearch | Search engine in front of the jobs index. The live index is India-only (`jobs_in`); other countries query the frozen world index `jobs`, with Postgres full-text only on failure. The `career-agent-ops` admin Search tab compares its counts with Postgres. | `api/src/config.ts`; page 04c; ADR-023 |
 | Referral link | The link `/invite/CODE` is the main one; `/r/CODE` still works (CODE is the referral code). | page 05 |
 | Deletion tombstone | Extension record `careeragent_deleted_applications` (id to delete time, kept 30 days), returned as `get_state.deleted` so the web app drops the job from the account. | pages 05, 05b |
 | Enricher | Seeder container that cleans and structures postings and writes them to Postgres. | `seeder/Dockerfile.enricher`; `seeder/database/pg.py` |

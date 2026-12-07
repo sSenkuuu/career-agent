@@ -6,7 +6,7 @@ import { pool } from '../src/db';
 import { redis } from '../src/redis';
 import { lastMatchRun } from '../src/saas/matching';
 
-/** Free-beta switches: EMBED_COUNTRIES, EMBED_BUDGET_EXEMPT, MATCH_ALL_USERS/MATCH_DAILY_FREE, POST /v1/feedback, GET /v1/admin/reports. */
+/** Free-beta switches: EMBED_COUNTRIES, EMBED_BUDGET_EXEMPT, MATCH_ALL_USERS/MATCH_DAILY_FREE, POST /v1/feedback. */
 const { rows: ext } = await pool.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`);
 const HAS_VECTOR = ext.length > 0;
 const ORIGIN = 'http://localhost:5173';
@@ -195,33 +195,3 @@ describe('POST /v1/feedback', () => {
   });
 });
 
-describe('GET /v1/admin/reports', () => {
-  const PX = { 'x-admin-proxy-token': 'proxy-secret-for-tests', 'x-admin-proxy-email': 'owner@example.com' };
-  const list = (headers: Record<string, string> = {}, q = '') => app.inject({ method: 'GET', url: `/v1/admin/reports${q}`, headers });
-
-  it('is for the dashboard proxy only (never a session cookie)', async () => {
-    process.env.ADMIN_PROXY_TOKEN = 'proxy-secret-for-tests';
-    process.env.ADMIN_EMAILS = 'x@y.z, Owner@Example.com';
-    const u = await signIn('owner@example.com');
-    expect((await list()).statusCode).toBe(401);
-    expect((await list({ cookie: u.cookie })).statusCode).toBe(401);
-    expect((await list(PX)).statusCode).toBe(200);
-  });
-
-  it('merges feedback and job reports newest first and pages by before', async () => {
-    process.env.ADMIN_PROXY_TOKEN = 'proxy-secret-for-tests';
-    const owner = await signIn('owner@example.com');
-    process.env.ADMIN_EMAILS = 'owner@example.com';
-    const jobId = await seedJob({ title: 'Staff Go', company: 'Acme' });
-    await pool.query(`INSERT INTO job_reports (job_id, reporter_ip_hash, reason, details, created_at) VALUES ($1, 'h1', 'dead_link', 'gone', now() - interval '2 hours')`, [jobId]);
-    await pool.query(`INSERT INTO app_feedback (user_id, kind, message, page_url, job_id, ip_hash, created_at) VALUES ($1, 'bug', 'It broke', '/feed', $2, 'h2', now() - interval '1 hour')`, [owner.id, jobId]);
-    await pool.query(`INSERT INTO app_feedback (kind, message, ip_hash, created_at) VALUES ('idea', 'More filters', 'h3', now())`);
-    const items = (await list(PX)).json().items;
-    expect(items.map((i: any) => [i.source, i.kind_or_reason])).toEqual([['feedback', 'idea'], ['feedback', 'bug'], ['job_report', 'dead_link']]);
-    expect(items[0]).toMatchObject({ message: 'More filters', job: null, user_email: null, status: 'new' });
-    expect(items[1]).toMatchObject({ message: 'It broke', page_url: '/feed', user_email: 'owner@example.com', job: { id: jobId, title: 'Staff Go', company: 'Acme' } });
-    expect(items[2]).toMatchObject({ message: 'gone', page_url: null, user_email: null, job: { id: jobId } });
-    const page = (await list(PX, `?limit=1&before=${encodeURIComponent(items[0].created_at)}`)).json().items;
-    expect(page.map((i: any) => i.kind_or_reason)).toEqual(['bug']);
-  });
-});
