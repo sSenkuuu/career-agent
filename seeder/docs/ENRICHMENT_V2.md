@@ -48,7 +48,7 @@ promoted columns derived from it). Change it here first, then both sides.
 | `degree_fields` | string[] | "B.E./B.Tech in CS/IT" → ["Computer Science", "Information Technology"] |
 | `certifications_required`, `benefits` | string[] | v1 |
 | `travel_percentage`, `visa_sponsorship`, `has_equity`, `clearance_required` | v1 | |
-| `requirements_summary` | string\|null | one or two sentences, ≤ 300 chars, plain text, only facts from the JD |
+| `requirements_summary` | string\|null | 1 concise factual sentence, ≤ 150 chars, plain text (domain context + core role requirements, no JD boilerplate) |
 | `site_fields` | string[] | seeder-provided (not a model field): the keys above whose value the job site itself stated (see Site facts); absent when none |
 | `key_points` | string[] | 3–5 items ≤ 120 chars each. Only when `ENRICH_KEY_POINTS=1`; otherwise omitted |
 

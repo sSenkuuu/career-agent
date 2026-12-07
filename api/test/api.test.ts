@@ -26,9 +26,11 @@ beforeAll(async () => {
 /** Inserts an active job straight into the canonical table, as the importer does. */
 async function seedJob(fields: Record<string, unknown>): Promise<string> {
   const id = crypto.randomUUID();
+  const { jobRegion } = await import('../src/region');
   const row: Record<string, unknown> = {
     id,
     job_fingerprint: computeJobFingerprint(`https://boards.greenhouse.io/seed/${id}`),
+    region: fields.region ?? jobRegion(fields.country_code as string | undefined, fields.location as string | undefined),
     company: 'Seed Co',
     title: 'Role',
     url: `https://boards.greenhouse.io/seed/${id}`,
@@ -170,11 +172,12 @@ describe('POST /v1/jobs/check - Bulk Fingerprint Lookup', () => {
 describe('GET /v1/jobs - Search & Facets', () => {
   it('supports faceting by workplace_type, country_code, and ats_provider', async () => {
     await DB.prepare(
-      `INSERT INTO jobs (id, job_fingerprint, company, title, url, workplace_type, country_code, ats_provider)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO jobs (id, job_fingerprint, region, company, title, url, workplace_type, country_code, ats_provider)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       crypto.randomUUID(),
       computeJobFingerprint('https://boards.greenhouse.io/remoteco/jobs/1'),
+      'US',
       'Remote Co',
       'Backend Dev',
       'https://boards.greenhouse.io/remoteco/jobs/1',
@@ -184,11 +187,12 @@ describe('GET /v1/jobs - Search & Facets', () => {
     ).run();
 
     await DB.prepare(
-      `INSERT INTO jobs (id, job_fingerprint, company, title, url, workplace_type, country_code, ats_provider)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO jobs (id, job_fingerprint, region, company, title, url, workplace_type, country_code, ats_provider)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       crypto.randomUUID(),
       computeJobFingerprint('https://jobs.lever.co/onsiteco/jobs/2'),
+      'IN',
       'Onsite Co',
       'Backend Dev',
       'https://jobs.lever.co/onsiteco/jobs/2',
@@ -243,10 +247,10 @@ describe('GET /v1/jobs - Search & Facets', () => {
     const fp = computeJobFingerprint('https://boards.greenhouse.io/stripe/deep-job');
 
     await DB.prepare(
-      `INSERT INTO jobs (id, job_fingerprint, company, title, url, workplace_type, country_code, ats_provider, cleaned_description, structured_metadata)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO jobs (id, job_fingerprint, region, company, title, url, workplace_type, country_code, ats_provider, cleaned_description, structured_metadata)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
-      jobId, fp, 'Stripe', 'Staff Engineer', 'https://boards.greenhouse.io/stripe/deep-job',
+      jobId, fp, 'US', 'Stripe', 'Staff Engineer', 'https://boards.greenhouse.io/stripe/deep-job',
       'remote', 'US', 'greenhouse', '# Staff Engineer\n\nFull details here.',
       JSON.stringify({ yoe_min: 7, seniority: 'Staff' })
     ).run();
@@ -281,19 +285,19 @@ describe('GET /v1/jobs - Search & Facets', () => {
     resetCompanyIndex(); // the route keeps its answer in src/warm.ts
     // Seed 2 jobs in IN and 1 job in US
     await DB.prepare(
-      `INSERT INTO jobs (id, job_fingerprint, company, title, url, country_code)
-       VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)`
+      `INSERT INTO jobs (id, job_fingerprint, region, company, title, url, country_code)
+       VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)`
     ).bind(
-      crypto.randomUUID(), computeJobFingerprint('https://boards.greenhouse.io/in1'), 'A', 'Dev 1', 'https://boards.greenhouse.io/in1', 'IN',
-      crypto.randomUUID(), computeJobFingerprint('https://boards.greenhouse.io/in2'), 'B', 'Dev 2', 'https://boards.greenhouse.io/in2', 'IN',
-      crypto.randomUUID(), computeJobFingerprint('https://boards.greenhouse.io/us1'), 'C', 'Dev 3', 'https://boards.greenhouse.io/us1', 'US'
+      crypto.randomUUID(), computeJobFingerprint('https://boards.greenhouse.io/in1'), 'IN', 'A', 'Dev 1', 'https://boards.greenhouse.io/in1', 'IN',
+      crypto.randomUUID(), computeJobFingerprint('https://boards.greenhouse.io/in2'), 'IN', 'B', 'Dev 2', 'https://boards.greenhouse.io/in2', 'IN',
+      crypto.randomUUID(), computeJobFingerprint('https://boards.greenhouse.io/us1'), 'US', 'C', 'Dev 3', 'https://boards.greenhouse.io/us1', 'US'
     ).run();
 
     // Neither of these counts: the facet describes what search can find.
     await DB.prepare(
-      `INSERT INTO jobs (id, job_fingerprint, company, title, url, country_code, status, is_flagged)
-       VALUES (?, ?, 'D', 'Dev 4', 'https://boards.greenhouse.io/us2', 'US', 'expired', false),
-              (?, ?, 'E', 'Dev 5', 'https://boards.greenhouse.io/us3', 'US', 'active', true)`
+      `INSERT INTO jobs (id, job_fingerprint, region, company, title, url, country_code, status, is_flagged)
+       VALUES (?, ?, 'US', 'D', 'Dev 4', 'https://boards.greenhouse.io/us2', 'US', 'expired', false),
+              (?, ?, 'US', 'E', 'Dev 5', 'https://boards.greenhouse.io/us3', 'US', 'active', true)`
     ).bind(
       crypto.randomUUID(), computeJobFingerprint('https://boards.greenhouse.io/us2'),
       crypto.randomUUID(), computeJobFingerprint('https://boards.greenhouse.io/us3')
@@ -332,10 +336,10 @@ describe('GET /v1/jobs - Search & Facets', () => {
     expect(within.statusCode).toBe(200);
   });
 
-  it('matches words (a whole word before a longer one that starts with it), across title, description and metadata', async () => {
+  it('matches words (a whole word before a longer one that starts with it), across title, requirements summary and metadata', async () => {
     await seedJob({ title: 'JavaScript Developer' });
     await seedJob({ title: 'Java Architect' });
-    await seedJob({ title: 'Platform Engineer', cleaned_description: 'We run everything on Kubernetes.' });
+    await seedJob({ title: 'Platform Engineer', structured_metadata: JSON.stringify({ requirements_summary: 'We run everything on Kubernetes.' }) });
     await seedJob({ title: 'Data Analyst', structured_metadata: JSON.stringify({ tech_stack: ['Tableau'] }) });
 
     // Meilisearch matches the start of the last word, so `java` also finds JavaScript, after the exact word.
@@ -351,14 +355,25 @@ describe('GET /v1/jobs - Search & Facets', () => {
     expect((await app.inject({ method: 'GET', url: '/v1/jobs?q=zzzqqq%20plorbx' })).json()).toMatchObject({ jobs: [], total: 0, search: { mode: 'none' } });
   });
 
-  it('finds a word in the raw posting when the job has no AI summary, and in the summary when it has one', async () => {
-    // The index holds the summary, or the raw posting where there is none (jobToMeiliDoc / the sync query).
-    await seedJob({ title: 'Cloud Engineer', raw_description: 'Run our platform reliably. Nice to have: Terraform and Salesforce experience.' });
-    await seedJob({ title: 'Data Engineer', cleaned_description: 'Run our pipelines reliably.', raw_description: 'Run our pipelines. Nice to have: Snowflake.' });
+  it('finds words in requirements_summary and skills while omitting unindexed raw/cleaned description body', async () => {
+    // JD-free Meilisearch indexes requirements_summary and skills (tech_stack), omitting raw_description/cleaned_description.
+    await seedJob({
+      title: 'Cloud Engineer',
+      structured_metadata: JSON.stringify({ requirements_summary: 'Run our platform with Terraform reliably.' }),
+      raw_description: 'Nice to have: Kubernetes experience.',
+    });
+    await seedJob({
+      title: 'Data Engineer',
+      structured_metadata: JSON.stringify({ requirements_summary: 'Run our pipelines reliably.', tech_stack: ['Airflow'] }),
+      cleaned_description: 'Run our pipelines reliably.',
+      raw_description: 'Run our pipelines. Nice to have: Snowflake.',
+    });
 
     expect(await searchTitles('/v1/jobs?q=terraform')).toEqual(['Cloud Engineer']);
+    expect(await searchTitles('/v1/jobs?q=airflow')).toEqual(['Data Engineer']);
     expect((await searchTitles('/v1/jobs?q=reliably')).sort()).toEqual(['Cloud Engineer', 'Data Engineer']);
     expect(await searchTitles('/v1/jobs?q=snowflake')).toEqual([]);
+    expect(await searchTitles('/v1/jobs?q=kubernetes')).toEqual([]);
   });
 
   it('runs text search through the GIN index even when the planner would rather scan the table', async () => {
@@ -1105,8 +1120,8 @@ describe('GET /v1/jobs - relevance, location and depth', () => {
 
   it('orders a keyword search by relevance unless a sort is given', async () => {
     await seedJob({ title: 'Java Architect', posted_at: daysAgo(30) });
-    await seedJob({ title: 'Backend Engineer', cleaned_description: 'We use Java here.', posted_at: daysAgo(10) });
-    await seedJob({ title: 'Platform Engineer', cleaned_description: 'Java. Java services. Java tooling.', posted_at: daysAgo(1) });
+    await seedJob({ title: 'Backend Engineer', structured_metadata: JSON.stringify({ requirements_summary: 'We use Java here.' }), posted_at: daysAgo(10) });
+    await seedJob({ title: 'Platform Engineer', structured_metadata: JSON.stringify({ requirements_summary: 'Java. Java services. Java tooling.' }), posted_at: daysAgo(1) });
     await seedJob({ title: 'Designer', posted_at: daysAgo(0) });
 
     // A title hit first, then the posting that says it most.

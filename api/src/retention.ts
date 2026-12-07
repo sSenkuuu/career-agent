@@ -14,7 +14,8 @@ export const PRUNED_TABLES: readonly { name: string; col: string }[] = [
   { name: 'error_log', col: 'at' },
   { name: 'cron_runs', col: 'started_at' },
 ];
-const BATCH = 10_000, MAX_BATCHES = 100, RETENTION_LOCK = 727280, RUN_HOUR_UTC = 3;
+const BATCH = 10_000, JOB_BATCH = 5_000, MAX_BATCHES = 100, RETENTION_LOCK = 727280, RUN_HOUR_UTC = 3;
+export const NON_IN_REGIONS = ['US', 'EU', 'APAC', 'OTHER'] as const;
 
 /** RETENTION_DAYS: a whole number of days, 7 or more; anything else is the default 90 (a typo must not wipe the tables). */
 export function retentionDays(raw: string | undefined = process.env.RETENTION_DAYS): number {
@@ -22,8 +23,30 @@ export function retentionDays(raw: string | undefined = process.env.RETENTION_DA
   return raw !== undefined && raw !== '' && Number.isInteger(n) && n >= 7 ? n : 90;
 }
 
+export function nonInRetentionDays(
+  rawExpired: string | undefined = process.env.NON_IN_EXPIRED_DAYS,
+  rawStale: string | undefined = process.env.NON_IN_STALE_DAYS
+): { expiredDays: number; staleDays: number } {
+  const parse = (raw: string | undefined, fallback: number) => {
+    const n = Number(raw);
+    return raw !== undefined && raw !== '' && Number.isInteger(n) && n >= 1 ? n : fallback;
+  };
+  return { expiredDays: parse(rawExpired, 7), staleDays: parse(rawStale, 14) };
+}
+
 export const pruneSql = (t: { name: string; col: string }) =>
   `DELETE FROM ${t.name} WHERE id IN (SELECT id FROM ${t.name} WHERE ${t.col} < now() - make_interval(days => $1) LIMIT ${BATCH})`;
+
+export const pruneNonInJobsSql = () =>
+  `DELETE FROM jobs WHERE (id, region) IN (
+    SELECT id, region FROM jobs
+    WHERE region = ANY($1::text[])
+      AND (
+        (status = 'expired' AND updated_at < now() - make_interval(days => $2))
+        OR COALESCE(last_verified_at, updated_at, created_at) < now() - make_interval(days => $3)
+      )
+    LIMIT ${JOB_BATCH}
+  )`;
 
 /** One pass over the three tables: rows deleted per table. */
 export async function pruneOnce(days = retentionDays()): Promise<Record<string, number>> {
@@ -40,12 +63,27 @@ export async function pruneOnce(days = retentionDays()): Promise<Record<string, 
   return out;
 }
 
+/** One pass deleting expired (>7d) or stale (>14d unverified) jobs strictly in non-IN partitions. */
+export async function pruneNonInJobsOnce(
+  { expiredDays, staleDays } = nonInRetentionDays()
+): Promise<number> {
+  const sql = pruneNonInJobsSql();
+  let total = 0;
+  for (let i = 0; i < MAX_BATCHES; i++) {
+    const { rowCount } = await pool.query(sql, [NON_IN_REGIONS, expiredDays, staleDays]);
+    total += rowCount ?? 0;
+    if ((rowCount ?? 0) < JOB_BATCH) break;
+  }
+  return total;
+}
+
 export const runRetention = (log: FastifyBaseLogger | null) =>
   withRunLock(RETENTION_LOCK, () => recordCron('retention', async () => {
     const days = retentionDays();
     const pruned = await pruneOnce(days);
-    log?.info({ days, pruned }, 'Retention prune finished');
-    return { days, pruned };
+    const non_in_jobs_pruned = await pruneNonInJobsOnce();
+    log?.info({ days, pruned, non_in_jobs_pruned }, 'Retention prune finished');
+    return { days, pruned, non_in_jobs_pruned };
   }));
 
 /** Checks every 15 minutes; prunes once per UTC day in the 03:xx hour (a restart in that hour runs it again, harmlessly). */

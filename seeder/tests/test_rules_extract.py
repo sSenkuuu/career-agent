@@ -249,3 +249,19 @@ def test_unreadable_numbers_are_skipped_not_fatal():
     from extractor.rules_extract import extract
     out = extract("Engineer", "Salary: EUR 102.675.00 per year. Requires 1.2.3 years of experience.", "Berlin")
     assert "salary_min" not in out and "yoe_min" not in out
+
+
+def test_detect_sector_and_summarize_requirements():
+    from extractor.rules_extract import detect_sector, summarize_requirements
+    assert detect_sector("Software Engineer", "HDFC Bank") == "banking"
+    assert detect_sector("Backend Engineer", "ONGC") == "government"
+    assert detect_sector("Systems Engineer", "Lockheed Martin") == "defence"
+    assert detect_sector("Cloud Consultant", "Acme Software Solutions") is None
+    assert detect_sector("QA Lead", "Food Bank") is None
+    s = summarize_requirements(
+        "Backend Engineer",
+        "Acme",
+        "3-5 years of experience in Python, PostgreSQL, Docker, Kubernetes, Kafka and React. Bachelors degree. Remote role.",
+    )
+    assert s is not None and len(s) <= 150 and "3-5 yrs exp" in s and "Python" in s
+

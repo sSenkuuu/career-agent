@@ -7,10 +7,12 @@ describe('GET /v1/cities', () => {
   beforeAll(async () => { await app.ready(); });
   beforeEach(async () => { resetWarm(); await pool.query('TRUNCATE TABLE jobs CASCADE'); });
   const seed = async (cc: string, cities: string[], n: number) => {
+    const { jobRegion } = await import('../src/region');
+    const reg = jobRegion(cc);
     for (let i = 0; i < n; i++) {
       const id = crypto.randomUUID();
-      await pool.query(`INSERT INTO jobs (id, job_fingerprint, company, title, url, country_code, structured_metadata) VALUES ($1,$2,'C','T',$3,$4,$5)`,
-        [id, id.replace(/-/g, ''), `https://x/${id}`, cc, JSON.stringify({ cities })]);
+      await pool.query(`INSERT INTO jobs (id, job_fingerprint, region, company, title, url, country_code, structured_metadata) VALUES ($1,$2,$3,'C','T',$4,$5,$6)`,
+        [id, id.replace(/-/g, ''), reg, `https://x/${id}`, cc, JSON.stringify({ cities })]);
     }
   };
   it('orders by job count, only the asked country, wrong-country postings do not leak', async () => {

@@ -27,7 +27,7 @@ def stored(row, **over):
          "ats": p["ats_provider"], "workplace": p["workplace_type"], "cc": p["country_code"],
          "cleaned_md5": hashlib.md5(p["cleaned_description"].encode()).hexdigest(), "hash": p["content_hash"],
          "meta": json.loads(p["structured_metadata"]), "posted": datetime.fromisoformat(p["posted_at"]),
-         "group": p["group_id"]}
+         "group": p["group_id"], "region": p["region"]}
     r.update(over)
     return (p["fingerprint"], *r.values())
 
@@ -56,6 +56,9 @@ class FakeConn:
     def upserted(self):
         return [fps for sql, fps in self.calls if sql is pg._UPSERT]
 
+    def moved(self):
+        return [fps for sql, fps in self.calls if sql is pg._MOVE_REGION]
+
     def verified(self):
         return [args[0] for sql, args in self.calls if sql is pg._VERIFIED]
 
@@ -68,7 +71,7 @@ def push(existing, rows):
 
 def test_an_identical_row_is_only_verified():
     conn, sent = push([stored(ROW)], [ROW])
-    assert sent == 0 and conn.upserted() == [] and conn.verified() == [["f1"]]
+    assert sent == 0 and conn.upserted() == [] and conn.moved() == [] and conn.verified() == [["f1"]]
 
 
 def test_new_and_changed_rows_are_upserted_and_everything_is_verified():
@@ -92,12 +95,29 @@ def test_what_the_upsert_would_keep_is_not_a_change():
     assert push([stored(ROW, ats="greenhouse")], [sparse])[1] == 1  # detect_ats_provider fills "custom": a change
     sparse["url"] = "https://boards.greenhouse.io/acme/1"
     assert push([stored(ROW, url=sparse["url"])], [sparse])[1] == 0
+    # Sparse US job without country_code in push keeps existing US region instead of writing a duplicate in OTHER.
+    us_sparse = {**sparse, "location": "Remote"}
+    conn_us, sent_us = push([stored({**ROW, "url": us_sparse["url"], "location": "Remote", "country_code": "US"})], [us_sparse])
+    assert sent_us == 0 and conn_us.moved() == []
     earlier = datetime.fromisoformat(pg.to_params(ROW)["posted_at"]) - timedelta(days=1)
     assert push([stored(ROW, posted=earlier)], [ROW])[1] == 0  # LEAST keeps the earlier date
 
 
+def test_region_classification_and_cross_region_move():
+    assert pg.job_region("IN", "Remote") == "IN"
+    assert pg.job_region(None, "Bengaluru, KA") == "IN"
+    assert pg.job_region("US", "New York") == "US"
+    assert pg.job_region("DE", "Berlin") == "EU"
+    assert pg.job_region("SG", "Singapore") == "APAC"
+    assert pg.job_region(None, "Paris") == "OTHER"
+    moved_row = {**ROW, "country_code": "US", "location": "Austin"}
+    conn, sent = push([stored(ROW)], [moved_row])
+    assert sent == 1 and conn.moved() == [["f1"]] and conn.upserted() == [["f1"]]
+
+
 def test_sql_guards():
     assert "IS DISTINCT FROM" in pg._UPSERT.split("ON CONFLICT")[1]
+    assert "ON CONFLICT (job_fingerprint, region)" in pg._UPSERT
     assert "last_verified_at" not in pg._UPSERT.split("WHERE")[1]  # the guard never looks at it
     assert "interval '12 hours'" in pg._VERIFIED
 

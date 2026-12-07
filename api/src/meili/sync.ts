@@ -3,14 +3,21 @@ import { pool } from '../db';
 import { redis } from '../redis';
 import { recordCron } from '../cronRuns';
 import { withRunLock } from '../saas/matching';
-import { getMeiliClient, type MeiliClient } from './client';
+import { type MeiliClient, getMeiliClient } from './client';
 import { isMeiliEnabled } from './config';
 import { meiliSynonyms } from '../search/synonyms';
 import { diffMeiliSettings } from './drift';
-import { DESC_CHARS, isVisibleJob, jobToMeiliDoc, type MeiliJobDoc } from './mapper';
+import { isVisibleJob, jobToMeiliDoc, type MeiliJobDoc } from './mapper';
 import { INDIA_PLACE_SQL_RE } from '../app';
 
-export const MEILI_SEARCHABLE_ATTRIBUTES = ['title', 'skills', 'company', 'desc'];
+export const MEILI_SEARCHABLE_ATTRIBUTES = [
+  'title',
+  'skills',
+  'company',
+  'sector',
+  'job_category',
+  'requirements_summary',
+];
 export const MEILI_FILTERABLE_ATTRIBUTES = [
   'country',
   'location',
@@ -18,6 +25,7 @@ export const MEILI_FILTERABLE_ATTRIBUTES = [
   'company_key',
   'cities',
   'workplace_type',
+  'remote',
   'employment_type',
   'seniority',
   'job_category',
@@ -25,6 +33,7 @@ export const MEILI_FILTERABLE_ATTRIBUTES = [
   'yoe_max',
   'skills',
   'posted',
+  'expires_at',
   'sector',
 ];
 export const MEILI_SORTABLE_ATTRIBUTES = ['posted'];
@@ -32,18 +41,35 @@ export const MEILI_MAX_TOTAL_HITS = 5000;
 
 export const OVERLAP_MS = 5000;
 export const BATCH_SIZE = Number(process.env.MEILI_SYNC_BATCH) || 500; // raise to ~2000 for a full backfill
+export const SYNC_DELAY_MS = Number(process.env.MEILI_SYNC_DELAY_MS) || 0;
 
-/** The index holds India's jobs only (ingest is India-only; other countries search Postgres). A null country counts when its place text is Indian, as countryCondition does. */
+/** India scope: country_code = 'IN', or a null country whose place text is Indian (matches countryCondition). */
 export const IN_SCOPE_SQL = (re: string) => `(j.country_code = 'IN' OR (j.country_code IS NULL AND j.location ~* ${re}))`;
-const DESC_SQL = `LEFT(REGEXP_REPLACE(LEFT(COALESCE(j.cleaned_description, j.raw_description, ''), ${DESC_CHARS * 2}), '\\s+', ' ', 'g'), ${DESC_CHARS})`;
+export const GLOBAL_SCOPE_SQL = (re: string) => `NOT ${IN_SCOPE_SQL(re)}`;
 export const MAX_ENQUEUED_TASKS = 2;
 export const MEILI_SYNC_LOCK = 727282;
 export const MEILI_RECONCILE_LOCK = 727283;
 export const RECONCILE_HOUR_UTC = 4;
 
+export type MeiliSyncScope = 'in' | 'global';
+
 export const REDIS_CURSOR_KEY = 'meili:sync:cursor';
 export const REDIS_CURSOR_ID_KEY = 'meili:sync:cursor_id';
 export const DB_CURSOR_SETTING_KEY = 'meili_sync_cursor';
+
+export const REDIS_GLOBAL_CURSOR_KEY = 'meili:sync:global:cursor';
+export const REDIS_GLOBAL_CURSOR_ID_KEY = 'meili:sync:global:cursor_id';
+export const DB_GLOBAL_CURSOR_SETTING_KEY = 'meili_sync_global_cursor';
+
+function cursorKeys(scope: MeiliSyncScope) {
+  return scope === 'global'
+    ? { redisTs: REDIS_GLOBAL_CURSOR_KEY, redisId: REDIS_GLOBAL_CURSOR_ID_KEY, dbKey: DB_GLOBAL_CURSOR_SETTING_KEY }
+    : { redisTs: REDIS_CURSOR_KEY, redisId: REDIS_CURSOR_ID_KEY, dbKey: DB_CURSOR_SETTING_KEY };
+}
+
+function indexForScope(client: Pick<MeiliClient, 'index' | 'globalIndex'>, scope: MeiliSyncScope): string {
+  return scope === 'global' ? (client.globalIndex || 'jobs_global') : client.index;
+}
 
 export interface MeiliSyncStatus {
   enabled: boolean;
@@ -103,30 +129,38 @@ export async function applyMeiliSettings(
   client: MeiliClient,
   log?: FastifyBaseLogger | null
 ): Promise<void> {
-  await client.createIndexIfNotExists(client.index, 'id');
   const desired = desiredMeiliSettings();
-  const drift = await client.getSettings(client.index).then((live) => diffMeiliSettings(live, desired)).catch(() => null);
-  if (drift && drift.length === 0) {
-    log?.info({ index: client.index }, 'Meilisearch settings already match');
-    return;
+  const indexes = Array.from(new Set([client.index, client.globalIndex].filter(Boolean)));
+  for (const idx of indexes) {
+    await client.createIndexIfNotExists(idx, 'id');
+    const drift = await client.getSettings(idx).then((live) => diffMeiliSettings(live, desired)).catch(() => null);
+    if (drift && drift.length === 0) {
+      log?.info({ index: idx }, 'Meilisearch settings already match');
+      continue;
+    }
+    await client.updateSettings(idx, desired);
+    log?.info({ index: idx, changed: drift?.map((d) => d.setting) }, 'Meilisearch settings applied idempotently');
   }
-  await client.updateSettings(client.index, desired);
-  log?.info({ index: client.index, changed: drift?.map((d) => d.setting) }, 'Meilisearch settings applied idempotently');
 }
 
 /** The cursor as stored: an ISO string (microseconds when it came from a row) and the id of the last row copied, if known. */
-export async function getSyncPosition(redisClient = redis, db = pool): Promise<{ ts: string; id: string | null } | null> {
+export async function getSyncPosition(
+  redisClient = redis,
+  db = pool,
+  scope: MeiliSyncScope = 'in'
+): Promise<{ ts: string; id: string | null } | null> {
+  const keys = cursorKeys(scope);
   try {
-    const raw = await redisClient.get(REDIS_CURSOR_KEY);
+    const raw = await redisClient.get(keys.redisTs);
     if (raw && !Number.isNaN(Date.parse(raw))) {
-      const id = await redisClient.get(REDIS_CURSOR_ID_KEY).catch(() => null);
+      const id = await redisClient.get(keys.redisId).catch(() => null);
       return { ts: raw, id: id || null };
     }
   } catch {}
   try {
     const { rows } = await db.query(
       'SELECT value->>\'cursor\' AS cursor, value->>\'id\' AS id FROM app_settings WHERE key = $1',
-      [DB_CURSOR_SETTING_KEY]
+      [keys.dbKey]
     );
     const c = rows[0]?.cursor;
     if (c && !Number.isNaN(Date.parse(c))) return { ts: c, id: rows[0]?.id || null };
@@ -137,19 +171,21 @@ export async function getSyncPosition(redisClient = redis, db = pool): Promise<{
 export async function getSyncCursor(
   client?: MeiliClient,
   db = pool,
-  redisClient = redis
+  redisClient = redis,
+  scope: MeiliSyncScope = 'in'
 ): Promise<Date> {
-  const pos = await getSyncPosition(redisClient, db);
+  const pos = await getSyncPosition(redisClient, db, scope);
   if (pos) return new Date(pos.ts);
 
   // Fallback / initial setup:
   // If Meili already has documents, cursor defaults to current time so it doesn't reindex 1M+ docs.
   if (client) {
     try {
-      const stats = await client.getStats(client.index);
+      const targetIndex = indexForScope(client, scope);
+      const stats = await client.getStats(targetIndex);
       if (stats.numberOfDocuments > 0) {
         const now = new Date();
-        await saveSyncCursor(now, db, redisClient);
+        await saveSyncCursor(now, db, redisClient, null, scope);
         return now;
       }
     } catch {}
@@ -163,12 +199,14 @@ export async function saveSyncCursor(
   cursor: Date | string,
   db = pool,
   redisClient = redis,
-  id: string | null = null
+  id: string | null = null,
+  scope: MeiliSyncScope = 'in'
 ): Promise<void> {
+  const keys = cursorKeys(scope);
   const iso = typeof cursor === 'string' ? cursor : cursor.toISOString();
   try {
-    await redisClient.set(REDIS_CURSOR_KEY, iso);
-    await redisClient.set(REDIS_CURSOR_ID_KEY, id ?? '');
+    await redisClient.set(keys.redisTs, iso);
+    await redisClient.set(keys.redisId, id ?? '');
   } catch {}
 
   try {
@@ -176,7 +214,7 @@ export async function saveSyncCursor(
       `INSERT INTO app_settings (key, value, updated_at)
        VALUES ($1, jsonb_build_object('cursor', $2::text, 'id', $3::text), now())
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-      [DB_CURSOR_SETTING_KEY, iso, id]
+      [keys.dbKey, iso, id]
     );
   } catch {}
 }
@@ -195,7 +233,7 @@ export async function waitForMeiliBackpressure(
   return false; // still backed up: the caller decides (the incremental sync skips this run instead of piling on more tasks)
 }
 
-/** The sync batch reads big descriptions from disk; on a busy small server that outruns the pool's 10 s limit meant for user requests. */
+/** Bounds statement timeout for sync queries without leaking the setting onto the shared pool. */
 async function queryUpTo(db: typeof pool, sql: string, params: unknown[], ms: number) {
   if (typeof (db as any).connect !== 'function') return db.query(sql, params as any[]);
   const c = await db.connect();
@@ -215,36 +253,46 @@ async function queryUpTo(db: typeof pool, sql: string, params: unknown[], ms: nu
 export async function syncIncremental(
   client: MeiliClient,
   log?: FastifyBaseLogger | null,
-  deps: { db?: typeof pool; redisClient?: typeof redis; batchSize?: number } = {}
+  deps: { db?: typeof pool; redisClient?: typeof redis; batchSize?: number; scope?: MeiliSyncScope } = {}
 ): Promise<{ upserted: number; deleted: number; lag_seconds: number; cursor: string; meili_docs?: number }> {
   const db = deps.db ?? pool;
   const redisClient = deps.redisClient ?? redis;
   const batchSize = deps.batchSize ?? BATCH_SIZE;
+  const scope: MeiliSyncScope = deps.scope ?? 'in';
+  const targetIndex = indexForScope(client, scope);
 
-  const cursor = await getSyncCursor(client, db, redisClient);
+  const cursor = await getSyncCursor(client, db, redisClient, scope);
   // Page by (updated_at, id) at microsecond precision: bulk updates stamp 1,000+ rows with one timestamp, and a
   // timestamp-only cursor re-read the same batch forever.
-  const pos = await getSyncPosition(redisClient, db);
+  const pos = await getSyncPosition(redisClient, db, scope);
   const sinceTs = pos?.ts ?? cursor.toISOString();
   const sinceId = pos?.id ?? null;
 
   if (!(await waitForMeiliBackpressure(client))) {
-    log?.warn('Meilisearch queue is backed up; skipping this incremental sync run');
+    log?.warn({ scope, targetIndex }, 'Meilisearch queue is backed up; skipping this incremental sync run');
     return { upserted: 0, deleted: 0, lag_seconds: Math.max(0, Math.round((Date.now() - new Date(sinceTs).getTime()) / 1000)), cursor: new Date(sinceTs).toISOString() };
   }
 
+  const scopeExpr = scope === 'global' ? GLOBAL_SCOPE_SQL('$4') : IN_SCOPE_SQL('$4');
+  const scopeFilter = scope === 'global'
+    ? `(${GLOBAL_SCOPE_SQL('$4')} OR j.status <> 'active')`
+    : `(j.country_code IS NULL OR j.country_code = 'IN' OR j.status <> 'active')`;
+  const countryExpr = scope === 'global'
+    ? 'j.country_code'
+    : `CASE WHEN j.country_code IS NULL AND ${IN_SCOPE_SQL('$4')} THEN 'IN' ELSE j.country_code END`;
+
   const { rows } = await queryUpTo(db, `
-    SELECT j.id, j.title, j.company, j.location, CASE WHEN j.country_code IS NULL AND ${IN_SCOPE_SQL('$4')} THEN 'IN' ELSE j.country_code END AS country_code, j.workplace_type, j.employment_type,
+    SELECT j.id, j.title, j.company, j.location, ${countryExpr} AS country_code, j.workplace_type, j.employment_type,
            j.seniority, j.job_category, j.yoe_min, j.yoe_max, j.skills, j.cities, j.status, j.is_flagged,
-           j.hidden_reason, j.updated_at, ${IN_SCOPE_SQL('$4')} AS in_scope,
+           j.hidden_reason, j.updated_at, (${scopeExpr}) AS in_scope,
            to_char(j.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts,
            EXTRACT(EPOCH FROM COALESCE(j.posted_at, j.created_at))::bigint AS posted,
-           CASE WHEN j.status = 'active' AND NOT j.is_flagged AND j.hidden_reason IS NULL AND ${IN_SCOPE_SQL('$4')}
-                THEN ${DESC_SQL}
-                ELSE '' END AS "desc"
+           j.structured_metadata->>'expires_at' AS expires_at,
+           j.structured_metadata->>'requirements_summary' AS requirements_summary,
+           j.structured_metadata->>'sector' AS sector
     FROM jobs j
     WHERE j.updated_at >= $1::timestamptz AND (j.updated_at > $1::timestamptz OR j.id > $3)
-      AND (j.country_code IS NULL OR j.country_code = 'IN' OR j.status <> 'active')
+      AND ${scopeFilter}
     ORDER BY j.updated_at ASC, j.id ASC
     LIMIT $2
   `, [sinceTs, batchSize, sinceId, INDIA_PLACE_SQL_RE], 90_000);
@@ -268,13 +316,13 @@ export async function syncIncremental(
 
     if (toUpsertDocs.length > 0) {
       await waitForMeiliBackpressure(client);
-      await client.addDocuments(client.index, toUpsertDocs, 'id');
+      await client.addDocuments(targetIndex, toUpsertDocs, 'id');
       upserted += toUpsertDocs.length;
     }
 
     if (toDeleteIds.length > 0) {
       await waitForMeiliBackpressure(client);
-      await client.deleteDocuments(client.index, toDeleteIds);
+      await client.deleteDocuments(targetIndex, toDeleteIds);
       deleted += toDeleteIds.length;
     }
 
@@ -287,31 +335,33 @@ export async function syncIncremental(
     nextId = null;
   }
 
-  await saveSyncCursor(nextCursor, db, redisClient, nextId);
+  await saveSyncCursor(nextCursor, db, redisClient, nextId, scope);
   const cursorDate = new Date(nextCursor);
   const lagSeconds = Math.max(0, Math.round((Date.now() - cursorDate.getTime()) / 1000));
 
   let docCount: number | null = null;
   let isIndexing: boolean | null = null;
   try {
-    const stats = await client.getStats(client.index);
+    const stats = await client.getStats(targetIndex);
     docCount = stats.numberOfDocuments;
     isIndexing = stats.isIndexing;
   } catch {}
 
-  syncStatus = {
-    enabled: true,
-    url: client.url,
-    index: client.index,
-    last_sync_at: new Date().toISOString(),
-    cursor: cursorDate.toISOString(),
-    lag_seconds: lagSeconds,
-    doc_count: docCount,
-    is_indexing: isIndexing,
-    last_error: null,
-  };
+  if (scope === 'in') {
+    syncStatus = {
+      enabled: true,
+      url: client.url,
+      index: targetIndex,
+      last_sync_at: new Date().toISOString(),
+      cursor: cursorDate.toISOString(),
+      lag_seconds: lagSeconds,
+      doc_count: docCount,
+      is_indexing: isIndexing,
+      last_error: null,
+    };
+  }
 
-  log?.info({ upserted, deleted, lagSeconds, cursor: cursorDate.toISOString(), docCount }, 'Meilisearch incremental sync completed');
+  log?.info({ scope, index: targetIndex, upserted, deleted, lagSeconds, cursor: cursorDate.toISOString(), docCount }, 'Meilisearch incremental sync completed');
   return {
     upserted,
     deleted,
@@ -324,43 +374,51 @@ export async function syncIncremental(
 export async function reconcileMeili(
   client: MeiliClient,
   log?: FastifyBaseLogger | null,
-  db = pool
+  db = pool,
+  scope: MeiliSyncScope = 'in'
 ): Promise<{ db_docs: number; meili_docs: number; drift: number; repaired: number; removed: number }> {
+  const targetIndex = indexForScope(client, scope);
+  const scopeWhere = scope === 'global' ? GLOBAL_SCOPE_SQL('$1') : IN_SCOPE_SQL('$1');
+  const countryExpr = scope === 'global'
+    ? 'j.country_code'
+    : `CASE WHEN j.country_code IS NULL THEN 'IN' ELSE j.country_code END`;
+
   const { rows: dbCountRow } = await db.query(`
     SELECT count(*)::int AS count
     FROM jobs j
-    WHERE j.status = 'active' AND j.is_flagged = false AND j.hidden_reason IS NULL AND ${IN_SCOPE_SQL('$1')}
+    WHERE j.status = 'active' AND j.is_flagged = false AND j.hidden_reason IS NULL AND ${scopeWhere}
   `, [INDIA_PLACE_SQL_RE]);
   const dbDocs = Number(dbCountRow[0]?.count ?? 0);
-  const stats = await client.getStats(client.index);
+  const stats = await client.getStats(targetIndex);
   const meiliDocs = stats.numberOfDocuments;
   const drift = Math.abs(dbDocs - meiliDocs);
 
   let repaired = 0;
   if (drift > 0) {
-    log?.warn({ dbDocs, meiliDocs, drift }, 'Meilisearch drift detected during nightly reconcile, repairing...');
-    // Repair: select recently updated visible jobs and upsert them
+    log?.warn({ scope, index: targetIndex, dbDocs, meiliDocs, drift }, 'Meilisearch drift detected during nightly reconcile, repairing...');
     const { rows: missing } = await db.query(`
-      SELECT j.id, j.title, j.company, j.location, CASE WHEN j.country_code IS NULL THEN 'IN' ELSE j.country_code END AS country_code, j.workplace_type, j.employment_type,
+      SELECT j.id, j.title, j.company, j.location, ${countryExpr} AS country_code, j.workplace_type, j.employment_type,
              j.seniority, j.job_category, j.yoe_min, j.yoe_max, j.skills, j.cities, j.status, j.is_flagged,
              j.hidden_reason, j.updated_at,
              EXTRACT(EPOCH FROM COALESCE(j.posted_at, j.created_at))::bigint AS posted,
-             ${DESC_SQL} AS "desc"
+             j.structured_metadata->>'expires_at' AS expires_at,
+             j.structured_metadata->>'requirements_summary' AS requirements_summary,
+             j.structured_metadata->>'sector' AS sector
       FROM jobs j
-      WHERE j.status = 'active' AND j.is_flagged = false AND j.hidden_reason IS NULL AND ${IN_SCOPE_SQL('$1')}
+      WHERE j.status = 'active' AND j.is_flagged = false AND j.hidden_reason IS NULL AND ${scopeWhere}
       ORDER BY j.updated_at DESC
       LIMIT 2000
     `, [INDIA_PLACE_SQL_RE]);
     if (missing.length > 0) {
       await waitForMeiliBackpressure(client);
-      await client.addDocuments(client.index, missing.map(jobToMeiliDoc), 'id');
+      await client.addDocuments(targetIndex, missing.map(jobToMeiliDoc), 'id');
       repaired += missing.length;
     }
   }
 
-  const removed = await removeStaleMeiliDocs(client, log, db);
+  const removed = await removeStaleMeiliDocs(client, log, db, 5000, scope);
 
-  log?.info({ dbDocs, meiliDocs, drift, repaired, removed }, 'Meilisearch nightly reconcile completed');
+  log?.info({ scope, index: targetIndex, dbDocs, meiliDocs, drift, repaired, removed }, 'Meilisearch nightly reconcile completed');
   return { db_docs: dbDocs, meili_docs: meiliDocs, drift, repaired, removed };
 }
 
@@ -369,12 +427,15 @@ export async function drainIncremental(
   client: MeiliClient,
   log?: FastifyBaseLogger | null,
   budgetMs = 10 * 60_000,
-  run: typeof syncIncremental = syncIncremental
+  run: typeof syncIncremental = syncIncremental,
+  scope: MeiliSyncScope = 'in',
+  delayMs = SYNC_DELAY_MS
 ) {
   const start = Date.now();
-  let res = await run(client, log);
+  let res = await run(client, log, { scope });
   while (res.upserted + res.deleted >= BATCH_SIZE && Date.now() - start < budgetMs) {
-    res = await run(client, log);
+    if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+    res = await run(client, log, { scope });
   }
   return res;
 }
@@ -385,6 +446,7 @@ export function startMeiliSync(log: FastifyBaseLogger): void {
     return;
   }
   const client = getMeiliClient();
+  const syncGlobal = Boolean(client.globalIndex && client.globalIndex !== client.index && process.env.MEILI_GLOBAL_SYNC !== '0');
 
   // Apply settings at startup idempotently
   applyMeiliSettings(client, log).catch((err) => {
@@ -396,7 +458,9 @@ export function startMeiliSync(log: FastifyBaseLogger): void {
     withRunLock(MEILI_SYNC_LOCK, () =>
       recordCron('meili-sync', async () => {
         try {
-          return await drainIncremental(client, log);
+          const inRes = await drainIncremental(client, log, 10 * 60_000, syncIncremental, 'in');
+          const globalRes = syncGlobal ? await drainIncremental(client, log, 5 * 60_000, syncIncremental, 'global') : null;
+          return globalRes ? { ...inRes, global: globalRes } : inRes;
         } catch (err: any) {
           syncStatus.last_error = err?.message || String(err);
           throw err;
@@ -416,7 +480,9 @@ export function startMeiliSync(log: FastifyBaseLogger): void {
     withRunLock(MEILI_RECONCILE_LOCK, () =>
       recordCron('meili-reconcile', async () => {
         try {
-          return await reconcileMeili(client, log);
+          const inRes = await reconcileMeili(client, log, pool, 'in');
+          const globalRes = syncGlobal ? await reconcileMeili(client, log, pool, 'global') : null;
+          return globalRes ? { ...inRes, global: globalRes } : inRes;
         } catch (err: any) {
           syncStatus.last_error = err?.message || String(err);
           throw err;
@@ -432,29 +498,32 @@ export async function removeStaleMeiliDocs(
   client: MeiliClient,
   log?: FastifyBaseLogger | null,
   db = pool,
-  pageSize = 5000
+  pageSize = 5000,
+  scope: MeiliSyncScope = 'in'
 ): Promise<number> {
+  const targetIndex = indexForScope(client, scope);
+  const scopeWhere = scope === 'global' ? GLOBAL_SCOPE_SQL('$2') : IN_SCOPE_SQL('$2');
   let removed = 0;
   for (let offset = 0; ; offset += pageSize) {
-    const ids = await client.listDocumentIds(client.index, offset, pageSize);
+    const ids = await client.listDocumentIds(targetIndex, offset, pageSize);
     if (ids.length === 0) break;
     const { rows } = await db.query(
       `SELECT j.id::text AS id FROM jobs j
-       WHERE j.id::text = ANY($1) AND j.status = 'active' AND j.is_flagged = false AND j.hidden_reason IS NULL AND ${IN_SCOPE_SQL('$2')}`,
+       WHERE j.id::text = ANY($1) AND j.status = 'active' AND j.is_flagged = false AND j.hidden_reason IS NULL AND ${scopeWhere}`,
       [ids, INDIA_PLACE_SQL_RE]
     );
     const live = new Set(rows.map((r: { id: string }) => r.id));
     const stale = ids.filter((id) => !live.has(id));
     if (stale.length) {
       if (!(await waitForMeiliBackpressure(client))) {
-        log?.warn('Meilisearch queue is backed up; stopping stale cleanup, next reconcile resumes it');
+        log?.warn({ scope, index: targetIndex }, 'Meilisearch queue is backed up; stopping stale cleanup, next reconcile resumes it');
         break;
       }
-      await client.deleteDocuments(client.index, stale);
+      await client.deleteDocuments(targetIndex, stale);
       removed += stale.length;
     }
     if (ids.length < pageSize) break;
   }
-  if (removed) log?.warn({ removed }, 'Meilisearch reconcile removed stale docs');
+  if (removed) log?.warn({ scope, index: targetIndex, removed }, 'Meilisearch reconcile removed stale docs');
   return removed;
 }

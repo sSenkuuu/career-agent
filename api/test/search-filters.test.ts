@@ -3,6 +3,7 @@ import app, { computeJobFingerprint, resetCompanyIndex } from '../src/app';
 import { filtersFromParams } from '../src/search/nlquery';
 import { pool } from '../src/db';
 import { resetWarm } from '../src/warm';
+import { jobRegion } from '../src/region';
 import { authHook, useMeili } from './helpers';
 
 // Every /v1/jobs filter, with and without free text: the list, the total and the has_more flag come from one where-builder, and a
@@ -41,9 +42,9 @@ beforeEach(async () => {
     const meta = { seniority: j.sen, yoe_min: j.yoe[0], yoe_max: j.yoe[1], job_category: j.cat, tech_stack: j.skills ?? [], cities: j.cities ?? [],
       ...(j.pay ? { salary_min: j.pay[0], salary_max: j.pay[1], currency: j.pay[2], salary_period: j.pay[3] } : {}), ...(j.notice !== undefined ? { notice_period_days: j.notice } : {}) };
     await pool.query(
-      `INSERT INTO jobs (id, job_fingerprint, company, title, url, country_code, workplace_type, location, employment_type, ats_provider, structured_metadata, posted_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, NOW() - ($12 || ' days')::interval)`,
-      [id, computeJobFingerprint(`https://boards.greenhouse.io/r/${id}`), j.company, j.title, `https://boards.greenhouse.io/r/${id}`, j.country, j.wt,
+      `INSERT INTO jobs (id, job_fingerprint, region, company, title, url, country_code, workplace_type, location, employment_type, ats_provider, structured_metadata, posted_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, NOW() - ($13 || ' days')::interval)`,
+      [id, computeJobFingerprint(`https://boards.greenhouse.io/r/${id}`), jobRegion(j.country), j.company, j.title, `https://boards.greenhouse.io/r/${id}`, j.country, j.wt,
         j.cities ? `${j.cities[0]}, ${j.country === 'IN' ? 'India' : 'USA'}` : null, j.emp, j.ats ?? 'greenhouse', JSON.stringify(meta), String(j.days)]);
     if (!j.skills) await pool.query('UPDATE jobs SET skills = NULL WHERE id = $1', [id]);
     if (!j.cities) await pool.query('UPDATE jobs SET cities = NULL WHERE id = $1', [id]);
@@ -86,11 +87,9 @@ describe('every filter applies to the list and the count alike', () => {
   for (const withText of [false, true]) for (const [name, qs, keep] of CASES) {
     it(`${name}${withText ? ' + free text' : ''}`, async () => {
       const res = await get(`${qs}${withText ? '&q=engineer' : ''}`);
-      // text "engineer" is in every title but "Data Engineer"'s sibling rows alike: the expected set is the filter alone, with the title word `engineer`
-      const want = all.filter((j) => keep(j) && (!withText || (/engineer/i.test(j.title) && j.country === 'IN')) &&
-        // job_category with text: an unenriched job (no category) passes (its text decides)
-        (name !== 'job_category' || true)).map((j) => j.company);
-      const wantWithNull = name.startsWith('job_category') && withText ? [...want, ...all.filter((j) => j.cat === null && /engineer/i.test(j.title) && j.country === 'IN').map((j) => j.company)] : want;
+      // text "engineer" is in every title across both IN and global indexes
+      const want = all.filter((j) => keep(j) && (!withText || /engineer/i.test(j.title))).map((j) => j.company);
+      const wantWithNull = name.startsWith('job_category') && withText ? [...want, ...all.filter((j) => j.cat === null && /engineer/i.test(j.title)).map((j) => j.company)] : want;
       const got = res.jobs.map((j: any) => j.company);
       expect([...got].sort(), name).toEqual([...new Set(wantWithNull)].sort());
       expect(res.total, `${name} total`).toBe(got.length);

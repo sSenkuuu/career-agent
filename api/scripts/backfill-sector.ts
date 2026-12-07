@@ -10,7 +10,9 @@
  */
 
 import { Client } from 'pg';
+import { INDIA_PLACE_SQL_RE } from '../src/app';
 import { detectSector } from '../src/sector';
+import { IN_SCOPE_SQL, MAX_ENQUEUED_TASKS } from '../src/meili/sync';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) {
@@ -21,8 +23,8 @@ if (!DATABASE_URL) {
 const MEILI_URL = (process.env.MEILI_URL || 'http://localhost:7700').replace(/\/+$/, '');
 const MEILI_KEY = process.env.MEILI_KEY || '';
 const MEILI_INDEX = process.env.MEILI_INDEX || 'jobs';
+const MEILI_GLOBAL_INDEX = process.env.MEILI_GLOBAL_INDEX || process.env.MEILI_WORLD_INDEX || 'jobs_global';
 const BATCH_SIZE = 5000;
-const MAX_ENQUEUED_TASKS = 2;
 
 async function waitForBackpressure(url: string, key: string, maxEnqueued = MAX_ENQUEUED_TASKS): Promise<void> {
   while (true) {
@@ -44,8 +46,25 @@ async function waitForBackpressure(url: string, key: string, maxEnqueued = MAX_E
   }
 }
 
+async function putBatch(indexUid: string, updates: Array<{ id: string; sector: string }>): Promise<void> {
+  if (updates.length === 0) return;
+  await waitForBackpressure(MEILI_URL, MEILI_KEY);
+  const res = await fetch(`${MEILI_URL}/indexes/${encodeURIComponent(indexUid)}/documents`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(MEILI_KEY ? { Authorization: `Bearer ${MEILI_KEY}` } : {}),
+    },
+    body: JSON.stringify(updates),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Meilisearch documents PUT (${indexUid}) failed (${res.status}): ${errText.slice(0, 300)}`);
+  }
+}
+
 async function main(): Promise<void> {
-  console.log(`Starting sector backfill to Meilisearch index '${MEILI_INDEX}' at ${MEILI_URL}`);
+  console.log(`Starting JD-free sector backfill to Meilisearch indexes IN='${MEILI_INDEX}', GLOBAL='${MEILI_GLOBAL_INDEX}' at ${MEILI_URL}`);
 
   const client = new Client({ connectionString: DATABASE_URL });
   await client.connect();
@@ -56,13 +75,15 @@ async function main(): Promise<void> {
 
   try {
     await client.query('BEGIN');
-    await client.query(`
-      DECLARE job_cursor NO SCROLL CURSOR FOR
-      SELECT id, title, company, skills,
-             LEFT(COALESCE(cleaned_description, raw_description, ''), 3000) AS "desc"
-      FROM jobs
-      WHERE status = 'active' AND is_flagged = false AND hidden_reason IS NULL
-    `);
+    await client.query(
+      `DECLARE job_cursor NO SCROLL CURSOR FOR
+       SELECT id, title, company, skills,
+              structured_metadata->>'sector' AS sector,
+              ${IN_SCOPE_SQL('$1')} AS in_scope
+       FROM jobs
+       WHERE status = 'active' AND is_flagged = false AND hidden_reason IS NULL`,
+      [INDIA_PLACE_SQL_RE]
+    );
 
     while (true) {
       const { rows } = await client.query(`FETCH ${BATCH_SIZE} FROM job_cursor`);
@@ -70,43 +91,31 @@ async function main(): Promise<void> {
 
       totalScanned += rows.length;
 
-      const updates: Array<{ id: string; sector: string }> = [];
+      const inUpdates: Array<{ id: string; sector: string }> = [];
+      const globalUpdates: Array<{ id: string; sector: string }> = [];
 
       for (const row of rows) {
-        const sector = detectSector({
-          title: row.title,
-          company: row.company,
-          skills: row.skills,
-          desc: row.desc,
-        });
+        const sector = (row.sector ? String(row.sector).toLowerCase() : null)
+          ?? detectSector({
+            title: row.title,
+            company: row.company,
+            skills: row.skills,
+          });
 
         if (sector) {
           totalTagged++;
           sectorCounts[sector] = (sectorCounts[sector] || 0) + 1;
-          updates.push({
-            id: String(row.id),
-            sector,
-          });
+          const doc = { id: String(row.id), sector };
+          if (row.in_scope || MEILI_GLOBAL_INDEX === MEILI_INDEX) {
+            inUpdates.push(doc);
+          } else {
+            globalUpdates.push(doc);
+          }
         }
       }
 
-      if (updates.length > 0) {
-        await waitForBackpressure(MEILI_URL, MEILI_KEY);
-
-        const res = await fetch(`${MEILI_URL}/indexes/${encodeURIComponent(MEILI_INDEX)}/documents`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(MEILI_KEY ? { Authorization: `Bearer ${MEILI_KEY}` } : {}),
-          },
-          body: JSON.stringify(updates),
-        });
-
-        if (!res.ok) {
-          const errText = await res.text().catch(() => '');
-          throw new Error(`Meilisearch documents PUT failed (${res.status}): ${errText.slice(0, 300)}`);
-        }
-      }
+      await putBatch(MEILI_INDEX, inUpdates);
+      await putBatch(MEILI_GLOBAL_INDEX, globalUpdates);
 
       console.log(`Scanned ${totalScanned} jobs, tagged ${totalTagged} with sectors...`);
     }

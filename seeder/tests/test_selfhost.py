@@ -37,8 +37,9 @@ GLOBEX = {"company": "Globex", "provider": "lever", "api": "https://api.lever.co
 
 def jobs_columns():
     ddl = (FIXTURES / "selfhost_schema.sql").read_text()
-    body = re.search(r"CREATE TABLE IF NOT EXISTS jobs \((.*?)\n\);", ddl, re.S).group(1)
-    cols = {line.split()[0].lower() for line in body.splitlines() if line.strip() and not line.strip().startswith("--")}
+    body = re.search(r"CREATE TABLE IF NOT EXISTS jobs \((.*?)\n\)(?:\s*PARTITION BY[^;]*)?;", ddl, re.S).group(1)
+    cols = {line.split()[0].lower() for line in body.splitlines()
+            if line.strip() and not line.strip().startswith("--") and not line.strip().upper().startswith(("PRIMARY ", "CONSTRAINT ", "UNIQUE "))}
     cols |= {m.lower() for m in re.findall(r"ADD COLUMN IF NOT EXISTS (\w+)", ddl)}
     return cols
 

@@ -12,9 +12,12 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 async function seed(f: Record<string, unknown> = {}): Promise<string> {
   const id = crypto.randomUUID();
+  const { jobRegion } = await import('../src/region');
   const url = `https://boards.greenhouse.io/g/${id}`;
-  const row = { id, job_fingerprint: computeJobFingerprint(url), company: 'Acme', title: 'Platform Engineer', url,
-    raw_description: 'Build platform services', country_code: 'IN', location: 'Pune', ...f };
+  const cc = (f.country_code as string | undefined) ?? 'IN';
+  const loc = (f.location as string | undefined) ?? 'Pune';
+  const row = { id, job_fingerprint: computeJobFingerprint(url), region: f.region ?? jobRegion(cc, loc), company: 'Acme', title: 'Platform Engineer', url,
+    raw_description: 'Build platform services', country_code: cc, location: loc, ...f };
   const cols = Object.keys(row);
   await pool.query(`INSERT INTO jobs (${cols.join(',')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(',')})`, Object.values(row));
   return id;

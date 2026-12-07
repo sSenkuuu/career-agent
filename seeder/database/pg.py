@@ -17,6 +17,7 @@ Requires DATABASE_URL, e.g.
 import hashlib
 import json
 import os
+import re
 from datetime import datetime
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
@@ -28,6 +29,35 @@ MAX_TEXT = 60_000  # jobs.raw_description / cleaned_description are documented a
 MAX_SHORT = 512
 VALID_WORKPLACE = {"remote", "hybrid", "onsite"}
 
+EU_COUNTRIES = frozenset({
+    "GB", "DE", "FR", "NL", "IE", "ES", "IT", "SE", "CH", "NO", "DK", "FI", "PL", "PT",
+    "AT", "BE", "CZ", "RO", "HU", "GR", "LU", "UA", "BG", "HR", "SK", "EE", "LT", "LV", "SI",
+})
+APAC_COUNTRIES = frozenset({
+    "SG", "AU", "JP", "NZ", "KR", "HK", "TW", "MY", "PH", "ID", "TH", "VN",
+})
+_INDIA_PLACE_RE = re.compile(
+    r"\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|chennai|delhi|noida|gurgaon|gurugram|kolkata|ahmedabad)\b",
+    re.IGNORECASE,
+)
+
+
+def job_region(country_code: Optional[str], location: Optional[str] = None) -> str:
+    """Maps country_code (+ India city fallback when blank) to one of the 5 jobs partitions."""
+    cc = (country_code or "").strip().upper()
+    if cc == "IN":
+        return "IN"
+    if cc == "US":
+        return "US"
+    if cc in EU_COUNTRIES:
+        return "EU"
+    if cc in APAC_COUNTRIES:
+        return "APAC"
+    if not cc and location and _INDIA_PLACE_RE.search(location):
+        return "IN"
+    return "OTHER"
+
+
 # Empty metadata never wipes; v2 replaces v1; an older schema_version never replaces a newer one.
 _META = """CASE WHEN EXCLUDED.structured_metadata = '{}'::jsonb THEN jobs.structured_metadata
          WHEN COALESCE((jobs.structured_metadata->>'schema_version')::int, 0)
@@ -36,15 +66,15 @@ _META = """CASE WHEN EXCLUDED.structured_metadata = '{}'::jsonb THEN jobs.struct
 
 _UPSERT = """
 INSERT INTO jobs (
-    id, job_fingerprint, company, title, location, url, ats_provider,
+    id, job_fingerprint, region, company, title, location, url, ats_provider,
     workplace_type, country_code, status, raw_description, cleaned_description,
     content_hash, structured_metadata, posted_at, last_verified_at, group_id
 ) VALUES (
-    gen_random_uuid(), %(fingerprint)s, %(company)s, %(title)s, %(location)s, %(url)s, %(ats_provider)s,
+    gen_random_uuid(), %(fingerprint)s, %(region)s, %(company)s, %(title)s, %(location)s, %(url)s, %(ats_provider)s,
     %(workplace_type)s, %(country_code)s, 'active', %(raw_description)s, %(cleaned_description)s,
     %(content_hash)s, %(structured_metadata)s::jsonb, %(posted_at)s::timestamptz, now(), %(group_id)s
 )
-ON CONFLICT (job_fingerprint) DO UPDATE SET
+ON CONFLICT (job_fingerprint, region) DO UPDATE SET
     company             = EXCLUDED.company,
     title               = EXCLUDED.title,
     location            = EXCLUDED.location,
@@ -79,10 +109,16 @@ WHERE (jobs.company, jobs.title, jobs.location, jobs.url, jobs.ats_provider, job
        COALESCE(EXCLUDED.group_id, jobs.group_id))
 """.replace("{META}", _META)
 
+_MOVE_REGION = (
+    "UPDATE jobs SET country_code = COALESCE(%(country_code)s, country_code), location = %(location)s "
+    "WHERE job_fingerprint = %(fingerprint)s AND region = %(old_region)s"
+)
+
 # What an existing row holds of everything _UPSERT would set (md5 stands in for the summary).
 _EXISTING = """
 SELECT job_fingerprint, status, company, title, location, url, ats_provider, workplace_type,
-       country_code, md5(cleaned_description), content_hash, structured_metadata, posted_at, group_id
+       country_code, md5(cleaned_description), content_hash, structured_metadata, posted_at, group_id,
+       region
 FROM jobs WHERE job_fingerprint = ANY(%s)
 """
 
@@ -138,15 +174,18 @@ def to_params(row: Dict) -> Dict:
         workplace = "onsite"
     raw = _clean(row.get("raw_description"), MAX_TEXT)
     cc = (row.get("country_code") or "").strip().upper()
+    country_code = cc if len(cc) == 2 and cc.isalpha() else None
+    location = _clean(row.get("location"), MAX_SHORT)
     return {
         "fingerprint": row["fingerprint"],
+        "region": job_region(country_code, location),
         "company": _clean(row["company"], MAX_SHORT) or "Unknown",
         "title": _clean(row["title"], MAX_SHORT) or "Untitled",
-        "location": _clean(row.get("location"), MAX_SHORT),
+        "location": location,
         "url": _clean(row["url"], 2048),
         "ats_provider": _clean(row.get("ats_provider") or detect_ats_provider(row["url"]), 32),
         "workplace_type": workplace,
-        "country_code": cc if len(cc) == 2 and cc.isalpha() else None,
+        "country_code": country_code,
         "raw_description": raw,
         # Always the fetched text rendered as Markdown (deterministic, never model-written),
         # so a re-pull overwrites whatever an earlier run stored.
@@ -161,12 +200,19 @@ def to_params(row: Dict) -> Dict:
 
 def _is_noop(p: Dict, existing) -> bool:
     """True when _UPSERT would leave the existing row exactly as it is."""
-    status, company, title, location, url, ats, workplace, cc, cleaned_md5, chash, meta, posted, group = existing
+    if len(existing) == 13:
+        status, company, title, location, url, ats, workplace, cc, cleaned_md5, chash, meta, posted, group = existing
+        old_region = job_region(cc, location)
+    else:
+        status, company, title, location, url, ats, workplace, cc, cleaned_md5, chash, meta, posted, group, old_region = existing
+    eff_cc = p["country_code"] if p["country_code"] is not None else cc
+    target_region = job_region(eff_cc, p["location"])
     kept = lambda new, old: new is None or new == old  # COALESCE(EXCLUDED.x, jobs.x)
     cleaned = p["cleaned_description"]
     new_meta = json.loads(p["structured_metadata"])
     return (
         status == "active"
+        and target_region == old_region
         and (company, title, location, url, workplace) == (p["company"], p["title"], p["location"], p["url"], p["workplace_type"])
         and kept(p["ats_provider"], ats) and kept(p["country_code"], cc) and kept(p["content_hash"], chash)
         and kept(p["group_id"], group)
@@ -186,7 +232,30 @@ def upsert_jobs(conn, rows: List[Dict]) -> int:
         with conn.cursor() as cur:
             cur.execute(_EXISTING, (fps,))
             existing = {r[0]: r[1:] for r in cur.fetchall()}
-            changed = [p for p in params if p["fingerprint"] not in existing or not _is_noop(p, existing[p["fingerprint"]])]
+            changed = []
+            moves = []
+            for p in params:
+                ex = existing.get(p["fingerprint"])
+                if ex is None:
+                    changed.append(p)
+                    continue
+                old_cc = ex[7]
+                old_region = ex[13] if len(ex) > 13 else job_region(old_cc, ex[3])
+                eff_cc = p["country_code"] if p["country_code"] is not None else old_cc
+                target_region = job_region(eff_cc, p["location"])
+                p["region"] = target_region
+                if target_region != old_region:
+                    moves.append({
+                        "fingerprint": p["fingerprint"],
+                        "old_region": old_region,
+                        "country_code": p["country_code"],
+                        "location": p["location"],
+                    })
+                    changed.append(p)
+                elif not _is_noop(p, ex):
+                    changed.append(p)
+            if moves:
+                cur.executemany(_MOVE_REGION, moves)
             if changed:
                 cur.executemany(_UPSERT, changed)
             # Rows just upserted carry last_verified_at = now() and are skipped by the 12-hour rule.

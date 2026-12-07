@@ -74,9 +74,11 @@ async function signIn(): Promise<{ id: string; cookie: string }> {
 
 async function seedJob(fields: Record<string, unknown> = {}): Promise<string> {
   const id = crypto.randomUUID();
+  const { jobRegion } = await import('../src/region');
   const row: Record<string, unknown> = {
     id,
     job_fingerprint: computeJobFingerprint(`https://boards.greenhouse.io/seed/${id}`),
+    region: fields.region ?? jobRegion(fields.country_code as string | undefined, fields.location as string | undefined),
     company: 'Seed Co',
     title: 'Software Engineer',
     url: `https://boards.greenhouse.io/seed/${id}`,
@@ -118,7 +120,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query('TRUNCATE users, subscriptions, jobs, ai_requests CASCADE');
+  await pool.query('TRUNCATE users, subscriptions, jobs, ai_requests, job_reports, app_feedback CASCADE');
+  if (HAS_VECTOR) await pool.query('TRUNCATE job_embeddings CASCADE');
   const counters = await redis.keys('ratelimit:*');
   if (counters.length > 0) await redis.del(...counters);
   const cursors = await redis.keys('embed:cursor:*');

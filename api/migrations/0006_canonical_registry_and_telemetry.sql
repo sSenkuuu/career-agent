@@ -54,7 +54,7 @@ ALTER TABLE jobs ALTER COLUMN job_fingerprint SET NOT NULL;
 DO $$
 BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'jobs_job_fingerprint_key'
+        SELECT 1 FROM pg_constraint WHERE conname IN ('jobs_job_fingerprint_key', 'jobs_job_fingerprint_region_key')
     ) THEN
         ALTER TABLE jobs ADD CONSTRAINT jobs_job_fingerprint_key UNIQUE (job_fingerprint);
     END IF;

@@ -32,6 +32,7 @@ export interface MeiliSearchParams {
   matchingStrategy?: 'all' | 'last';
   facets?: string[];
   attributesToSearchOn?: string[];
+  showRankingScore?: boolean;
   showRankingScoreDetails?: boolean;
 }
 
@@ -72,6 +73,7 @@ export class MeiliClient {
   readonly url: string;
   readonly key: string;
   readonly index: string;
+  readonly globalIndex: string;
   readonly defaultTimeoutMs: number;
 
   constructor(opts?: Partial<MeiliConfig> & { timeoutMs?: number }) {
@@ -79,6 +81,7 @@ export class MeiliClient {
     this.url = (opts?.url ?? cfg.url).replace(/\/+$/, '');
     this.key = opts?.key ?? cfg.key;
     this.index = opts?.index ?? cfg.index;
+    this.globalIndex = opts?.globalIndex ?? cfg.globalIndex;
     this.defaultTimeoutMs = opts?.timeoutMs ?? 5000;
   }
 
@@ -149,6 +152,7 @@ export class MeiliClient {
     if (params.facets && params.facets.length > 0) body.facets = params.facets;
     if (params.attributesToSearchOn && params.attributesToSearchOn.length > 0) body.attributesToSearchOn = params.attributesToSearchOn;
 
+    if (params.showRankingScore) body.showRankingScore = true;
     if (params.showRankingScoreDetails) body.showRankingScoreDetails = true;
 
     return this.request<MeiliSearchResponse<T>>(`/indexes/${encodeURIComponent(index)}/search`, {

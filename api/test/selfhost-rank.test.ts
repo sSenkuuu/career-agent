@@ -23,8 +23,8 @@ const call = (method: 'GET' | 'PUT' | 'POST', url: string, body?: object) => app
 const addJobs = async (n: number, from: number, minutesAgo: number) => {
   for (let i = from; i < from + n; i++) {
     await pool.query(
-      `INSERT INTO jobs (id, job_fingerprint, company, title, location, country_code, url, status, raw_description, structured_metadata, created_at)
-       VALUES (gen_random_uuid(), $1, 'Acme', $2, 'Hyderabad, India', 'IN', $3, 'active', 'Go backend services on PostgreSQL in Hyderabad.',
+      `INSERT INTO jobs (id, job_fingerprint, region, company, title, location, country_code, url, status, raw_description, structured_metadata, created_at)
+       VALUES (gen_random_uuid(), $1, 'IN', 'Acme', $2, 'Hyderabad, India', 'IN', $3, 'active', 'Go backend services on PostgreSQL in Hyderabad.',
                '{"tech_stack": ["Go", "PostgreSQL"], "cities": ["Hyderabad"]}', now() - $4 * interval '1 minute')`,
       [`rk${i}`, `Backend Engineer ${i}`, `https://acme.example/rk${i}`, minutesAgo]);
   }
