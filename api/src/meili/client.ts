@@ -34,6 +34,7 @@ export interface MeiliSearchParams {
   attributesToSearchOn?: string[];
   showRankingScore?: boolean;
   showRankingScoreDetails?: boolean;
+  timeoutMs?: number;
 }
 
 export interface MeiliSearchResponse<T = { id: string }> {
@@ -158,6 +159,7 @@ export class MeiliClient {
     return this.request<MeiliSearchResponse<T>>(`/indexes/${encodeURIComponent(index)}/search`, {
       method: 'POST',
       body: JSON.stringify(body),
+      ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
     });
   }
 

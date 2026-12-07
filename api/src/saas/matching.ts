@@ -12,7 +12,7 @@ import { escapeLike, INDIA_PLACE_SQL_RE, locationPattern, secretEquals } from '.
 import { countryProfile, ensureCountryRank, ensureRank, inScope, readRankState, statusBody, type RankState } from './rank-store';
 import { evaluateJobs, geminiClient, payLpa, storeScores, type Job, type ModelClient } from './ai';
 import { accountFor, entitlementsFor, leftQuarters, quarters, type Account } from './credits';
-import { getMeiliClient, isMeiliEnabled, resolveMeiliTargets } from '../meili';
+import { buildMeiliFilter, getMeiliClient, isMeiliEnabled, resolveMeiliTargets } from '../meili';
 import { regionPredicate } from '../region';
 import { aiPaused } from './caps';
 import { diversify } from './diversify';
@@ -286,11 +286,13 @@ export async function stage1(
   let meiliIds: string[] | null = null;
   const q = f.q?.trim();
   if (q) {
-    meiliIds = await meiliIdsForQuery(q, f.country ?? p.country, log);
-    if (meiliIds !== null) {
+    const searchCountry = f.country || (p.open_to ? undefined : p.country);
+    meiliIds = await meiliIdsForQuery(q, searchCountry, log);
+    if (meiliIds !== null && (meiliIds.length > 0 || (searchCountry && searchCountry !== 'IN'))) {
       if (meiliIds.length === 0) return { mode: 'keyword', jobs: [], has_more: false, below_min: [], hidden_below_min: 0 };
       where += ` AND j.id = ANY(${next(meiliIds)}::uuid[])`;
     } else {
+      meiliIds = null;
       const { rows } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
       if (rows[0].n > 0) { search = q; searchClause = ` AND j.search_tsv @@ websearch_to_tsquery('english', ${next(q)})`; where += searchClause; }
       else where += ` AND (j.title ILIKE ${next(`%${escapeLike(q)}%`)} OR j.company ILIKE $${params.length})`;
@@ -851,20 +853,28 @@ export const clearCandidatesMemoryCache = () => candShortCache.clear();
  * Returns the page's job ids and their stored similarity (limit + 1 rows are read to know has_more).
  */
 const MEILI_ID_LIMIT = 5000;
+const MEILI_MATCHING_TIMEOUT_MS = 1500;
 /** Fast candidate ID lookup via Meilisearch when enabled; returns null on miss/truncation/error so Postgres search_tsv handles it. */
 async function meiliIdsForQuery(q: string, country?: string, log?: FastifyBaseLogger): Promise<string[] | null> {
   if (!isMeiliEnabled()) return null;
   try {
     const client = getMeiliClient();
     const targets = resolveMeiliTargets(client, country ? [country] : []);
+    const matchingStrategy: 'all' | 'last' = /\bOR\b/i.test(q) ? 'last' : 'all';
     const responses = await Promise.all(
-      targets.map((t) =>
-        client.search<{ id: string }>(t.index, {
+      targets.map((t) => {
+        const filter = t.countries.length > 0
+          ? buildMeiliFilter({ countries: t.countries } as any, { nullCountryIsIndia: t.nullCountryIsIndia })
+          : '';
+        return client.search<{ id: string }>(t.index, {
           q,
+          ...(filter ? { filter } : {}),
+          matchingStrategy,
           limit: MEILI_ID_LIMIT,
           attributesToRetrieve: ['id'],
-        })
-      )
+          timeoutMs: MEILI_MATCHING_TIMEOUT_MS,
+        });
+      })
     );
     if (responses.some((r) => r.hits.length >= MEILI_ID_LIMIT)) return null;
     const ids = new Set<string>();
@@ -881,7 +891,7 @@ async function meiliIdsForQuery(q: string, country?: string, log?: FastifyBaseLo
 }
 
 export async function rankedPage(
-  userId: string, p: Profile, f: CandidateFilters, offset: number, limit: number, version: number
+  userId: string, p: Profile, f: CandidateFilters, offset: number, limit: number, version: number, log?: FastifyBaseLogger
 ): Promise<{ ids: string[]; sims: Map<string, number>; has_more: boolean; total: number | null }> {
   const minScore = p.min_score ?? DEFAULT_MIN_SCORE;
   const params: unknown[] = [userId];
@@ -898,11 +908,15 @@ export async function rankedPage(
   if (!f.include_hidden) where += ` AND j.hidden_reason IS NULL`;
   if (f.posted_within_days) where += ` AND COALESCE(j.posted_at, j.created_at) >= now() - (INTERVAL '1 day' * ${next(f.posted_within_days)}::int)`;
   const q = f.q?.trim();
+  let meiliRef: string | null = null;
   if (q) {
-    const meili = await meiliIdsForQuery(q, f.country ?? p.country);
-    if (meili) {
-      if (meili.length === 0) return { ids: [], sims: new Map(), has_more: false, total: 0 };
-      where += ` AND j.id = ANY(${next(meili)}::uuid[])`;
+    const searchCountry = f.country || (p.open_to ? undefined : p.country);
+    const meili = await meiliIdsForQuery(q, searchCountry, log);
+    if (meili && meili.length > 0) {
+      meiliRef = next(meili);
+      where += ` AND j.id = ANY(${meiliRef}::uuid[])`;
+    } else if (meili && meili.length === 0 && searchCountry && searchCountry !== 'IN') {
+      return { ids: [], sims: new Map(), has_more: false, total: 0 };
     } else {
       const { rows } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
       if (rows[0].n > 0) where += ` AND j.search_tsv @@ websearch_to_tsquery('english', ${next(q)})`;
@@ -910,14 +924,17 @@ export async function rankedPage(
     }
   }
   const cols = `j.id, ${GROUP_KEY('j.')} AS gk, COALESCE(j.posted_at, j.created_at) AS posted, ${tierSql('j.company')} AS tier`;
+  const rFilter = meiliRef ? ` AND job_id = ANY(${meiliRef}::uuid[])` : '';
+  const sFilter = meiliRef ? ` AND job_id = ANY(${meiliRef}::uuid[])` : '';
+  const jJoin = meiliRef ? '' : `\n       JOIN (SELECT job_id FROM r UNION SELECT job_id FROM s_rows) u ON u.job_id = j.id`;
   const { rows } = await pool.query(
     `WITH r AS MATERIALIZED (
-       SELECT job_id, base, score, sim FROM user_rank_scores WHERE user_id = $1 AND version = ${ver}
+       SELECT job_id, base, score, sim FROM user_rank_scores WHERE user_id = $1 AND version = ${ver}${rFilter}
      ), s_rows AS MATERIALIZED (
-       SELECT job_id, score FROM user_job_scores WHERE user_id = $1
+       SELECT job_id, score FROM user_job_scores WHERE user_id = $1${sFilter}
      ), j_rows AS MATERIALIZED (
-       SELECT ${cols} FROM jobs j
-       WHERE j.id = ANY(ARRAY(SELECT job_id FROM r UNION SELECT job_id FROM s_rows)) AND ${where}
+       SELECT ${cols} FROM jobs j${jJoin}
+       WHERE ${where}
      ), c AS (
        SELECT j.id, j.gk, j.posted, j.tier, r.base, r.score AS est, r.sim, s.score AS ai,
               CASE WHEN s.score IS NOT NULL THEN (CASE WHEN s.score >= ${min} AND s.score > 0 THEN s.score END)
@@ -983,18 +1000,19 @@ async function candidatesCached(userId: string, profile: Profile, opts: CandOpts
     // The below-minimum tail needs stage 1's counts; the stored list only holds the shown list.
     if (rv !== 0 && !opts.belowMin) {
       try {
-        const { ids: pageIds, sims, has_more, total } = await rankedPage(userId, profile, opts.filters, opts.offset, opts.limit, rv);
+        const { ids: pageIds, sims, has_more, total } = await rankedPage(userId, profile, opts.filters, opts.offset, opts.limit, rv, log);
         const body = { mode: 'exact' as const, has_more, total, min_score: minScore, hidden_below_min: 0, candidates: [] as any[] };
         if (pageIds.length > 0) {
           const descCol = `left(coalesce(j.cleaned_description, j.raw_description, ''), 4000)`;
           const metaCol = `jsonb_build_object(${LIST_META_KEYS.map((k) => `'${k}', j.structured_metadata->'${k}'`).join(', ')})`;
+          const reg = opts.filters.country ? regionPredicate('j', [opts.filters.country]) : null;
           const { rows } = await pool.query(
             `SELECT ${JOB_ITEM_COLUMNS}, j.group_id, ${GROUP_KEY('j.')} AS gk, s.score, s.verdict, ${metaCol} AS meta,
                     j.seniority, j.yoe_min AS col_yoe_min, j.yoe_max AS col_yoe_max,
                     CASE WHEN cardinality(j.skills) > 0 THEN '' ELSE ${descCol} END AS description
              FROM jobs j
              LEFT JOIN user_job_scores s ON s.user_id = $1 AND s.job_id = j.id
-             WHERE j.id = ANY($2::uuid[])`,
+             WHERE j.id = ANY($2::uuid[])${reg ? ` AND ${reg}` : ''}`,
             [userId, pageIds]
           );
           const byId = new Map(rows.map((r) => [r.id, { ...r, similarity: sims.get(r.id) ?? null }]));

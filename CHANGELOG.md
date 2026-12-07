@@ -19,6 +19,7 @@ All notable changes to CareerAgent's server stack (api, web app, crawler). The C
 - api / web: accelerate For you keyword search via Meilisearch ID lookup, sort AI-evaluated jobs first in Best match, lower resume tailoring from 3 to 2 credits, bill resume chat edits at 1 credit (unblocked from Gemma-only routing), wire "Align fully" rewriting with larger output limits, and disable background Stage 2 auto-evaluation by default.
 - api / web: lower the Free (`basic`) background match ranking cap from `1,000` to `500` (`depthCap('basic')`) and clarify the Free vs Pro comparison on `/pricing` ("Everything in Free, plus:" and uncapped location ranking on Pro).
 - web (mobile): compact `<640px` navbar and search bar height, combine `Jobs | For you` tabs with `Evaluate` and `Sort` onto a single row, fix `Evaluate top` popover positioning and card spacing, and show a toast on clean batch evaluation completion.
+- web / api: keep mobile search pills and input on a single horizontally scrollable row with a pinned clear button, and accelerate `For you` keyword searches with strict Meilisearch term matching, country filtering, and faster Postgres rank-store joins.
 
 ## [0.1.1] - 2026-11-30
 

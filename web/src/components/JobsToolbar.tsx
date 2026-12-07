@@ -335,53 +335,55 @@ export function JobsToolbar({
         onClick={() => inputRef.current?.focus()}
         ref={formRef}
         className={cn(
-          'flex min-h-9 sm:min-h-11 min-w-0 flex-1 overflow-hidden items-center gap-1.5 max-sm:flex-wrap max-sm:py-0.5 min-[1280px]:min-h-9 rounded-md border border-border-strong bg-card px-2.5 sm:px-3 cursor-text transition-colors',
+          'flex h-9 sm:min-h-11 min-[1280px]:min-h-9 min-[1280px]:h-9 min-w-0 flex-1 overflow-hidden items-center gap-1.5 rounded-md border border-border-strong bg-card px-2.5 sm:px-3 cursor-text transition-colors',
           'focus-within:border-foreground focus-within:ring-2 focus-within:ring-foreground/10'
         )}
       >
         <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        {queryPills.map((term, i) => (
-          <span key={`q-${i}-${term}`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-muted pl-2 pr-0.5 text-xs font-medium text-foreground">
-            <KindIcon type={pillType(term)} />
-            <span className="max-w-[9rem] truncate">{term}</span>
-            <button type="button" onClick={(e) => { e.stopPropagation(); removeQueryPill(i); }} aria-label={`Remove ${term}`} className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground cursor-pointer">
-              <X className="size-3" aria-hidden="true" />
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {queryPills.map((term, i) => (
+            <span key={`q-${i}-${term}`} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-muted pl-2 pr-0.5 text-xs font-medium text-foreground">
+              <KindIcon type={pillType(term)} />
+              <span className="max-w-[7.5rem] sm:max-w-[9rem] truncate">{term}</span>
+              <button type="button" onClick={(e) => { e.stopPropagation(); removeQueryPill(i); }} aria-label={`Remove ${term}`} className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground cursor-pointer">
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+          {shown.map((f) => (
+            <span key={f.id + f.label} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-muted pl-2 pr-0.5 text-xs font-medium text-foreground">
+              {f.id === 'company' && <KindIcon type="company" />}
+              <span className="max-w-[7.5rem] sm:max-w-[9rem] truncate">{f.label}</span>
+              <button type="button" onClick={(e) => { e.stopPropagation(); removeChip(f); }} aria-label={`Remove ${f.label}`} className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground cursor-pointer">
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+          {hidden > 0 && (
+            <button type="button" onClick={(e) => { e.stopPropagation(); setFiltersOpen(true); }} aria-label={`${hidden} more filters. Open all filters`} className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2 text-xs font-medium text-foreground hover:bg-foreground/10 cursor-pointer">
+              +{hidden}
             </button>
-          </span>
-        ))}
-        {shown.map((f) => (
-          <span key={f.id + f.label} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-muted pl-2 pr-0.5 text-xs font-medium text-foreground">
-            {f.id === 'company' && <KindIcon type="company" />}
-            <span className="max-w-[9rem] truncate">{f.label}</span>
-            <button type="button" onClick={(e) => { e.stopPropagation(); removeChip(f); }} aria-label={`Remove ${f.label}`} className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground cursor-pointer">
-              <X className="size-3" aria-hidden="true" />
-            </button>
-          </span>
-        ))}
-        {hidden > 0 && (
-          <button type="button" onClick={(e) => { e.stopPropagation(); setFiltersOpen(true); }} aria-label={`${hidden} more filters. Open all filters`} className="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2 text-xs font-medium text-foreground hover:bg-foreground/10 cursor-pointer">
-            +{hidden}
-          </button>
-        )}
-        <input
-          ref={inputRef}
-          type="search"
-          enterKeyHint="search"
-          aria-label="Search jobs. Press Enter to search."
-          placeholder={hasItems ? 'Search jobs' : 'Search jobs, e.g. java'}
-          value={input}
-          onChange={handleInputChange}
-          onKeyDown={handleKeyDown}
-          onFocus={() => setOpen(true)}
-          onBlur={() => { setOpen(false); setActive(-1); }}
-          role="combobox"
-          aria-expanded={listOpen}
-          aria-controls={listId}
-          aria-autocomplete="list"
-          aria-activedescendant={activeId}
-          autoComplete="off"
-          className={cn('min-w-[6ch] flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:hidden', hasItems && 'max-sm:placeholder:text-transparent')}
-        />
+          )}
+          <input
+            ref={inputRef}
+            type="search"
+            enterKeyHint="search"
+            aria-label="Search jobs. Press Enter to search."
+            placeholder={hasItems ? 'Search jobs' : 'Search jobs, e.g. java'}
+            value={input}
+            onChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            onFocus={() => setOpen(true)}
+            onBlur={() => { setOpen(false); setActive(-1); }}
+            role="combobox"
+            aria-expanded={listOpen}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={activeId}
+            autoComplete="off"
+            className={cn('min-w-[3.5ch] sm:min-w-[6ch] flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground/80 [&::-webkit-search-cancel-button]:hidden', hasItems && 'max-sm:placeholder:text-transparent')}
+          />
+        </div>
         {input.trim() && input.trim() !== queryParam && (
           <span className="hidden sm:inline min-[1280px]:hidden shrink-0 text-xs text-muted-foreground" aria-hidden="true">
             Press <kbd className="rounded-xs border border-border-strong bg-muted px-1 font-sans">Enter</kbd> to search
@@ -400,7 +402,7 @@ export function JobsToolbar({
               inputRef.current?.focus();
             }}
             aria-label="Clear search"
-            className="inline-flex rounded-sm p-1 text-muted-foreground hover:text-foreground cursor-pointer max-sm:-mr-1 max-sm:size-7 max-sm:items-center max-sm:justify-center"
+            className="inline-flex shrink-0 rounded-sm p-1 text-muted-foreground hover:text-foreground cursor-pointer max-sm:-mr-1 max-sm:size-7 max-sm:items-center max-sm:justify-center"
           >
             <X className="size-4" />
           </button>
