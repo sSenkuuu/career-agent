@@ -290,7 +290,9 @@ export function compileRule(raw) {
     if (s.provider_lookup) {
       const { provider: pv, key_fields, value_field, value_param } = s.provider_lookup;
       const map = new Map();
-      for (const e of providerEntries(pv)) {
+      // provider may be one tag or a list of tags (one tenant, two listing
+// modules — e.g. eightfold + microsoft); consulted in order.
+      for (const p of Array.isArray(pv) ? pv : [pv]) for (const e of providerEntries(p)) {
         let val;
         try { val = value_param ? new URL(e[value_field]).searchParams.get(value_param) : e[value_field]; } catch { continue; }
         if (val) for (const f of key_fields) { const h = hostOf(e[f]); if (h) map.set(h, val); }
