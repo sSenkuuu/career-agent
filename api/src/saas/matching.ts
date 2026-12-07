@@ -304,7 +304,7 @@ export async function stage1(
       j.seniority, j.yoe_min AS col_yoe_min, j.yoe_max AS col_yoe_max,
       ${forList ? `CASE WHEN cardinality(j.skills) > 0 THEN '' ELSE ${descCol} END` : descCol} AS description`;
   const from = `FROM jobs j LEFT JOIN user_job_scores s ON s.user_id = $1 AND s.job_id = j.id`;
-  const fetch = Math.min((offset + limit) * 4, 1000);
+  const fetch = Math.min((offset + limit) * 4, 10_000);
 
   const vec = await profileVector(userId, p);
   const parts = skillParts(p.skills).slice(0, KEYWORD_TERMS);
@@ -932,6 +932,7 @@ type CandOpts = { limit: number; offset: number; filters: CandidateFilters; belo
  */
 export async function candidatesBody(userId: string, profile: Profile | null, opts: CandOpts, log: FastifyBaseLogger) {
   if (!profile) return { mode: 'keyword' as const, has_more: false, min_score: DEFAULT_MIN_SCORE, hidden_below_min: 0, candidates: [] };
+  const t0 = Date.now();
   const st = await ensureRank(userId, profile).catch(() => readRankState(pool, userId).catch(() => null)); // queues the first build / a rebuild after a profile change
   // A country outside the profile's own scope: ranked on demand (its own stored rows), the profile's list meanwhile.
   const cc = opts.filters.country;
@@ -939,7 +940,7 @@ export async function candidatesBody(userId: string, profile: Profile | null, op
   const body = extra?.version
     ? await candidatesCached(userId, countryProfile(profile, cc!), opts, log, extra.version)
     : await candidatesCached(userId, profile, opts, log, st?.version ?? 0);
-  return { ...body, rank: { ...statusBody(st), ...(extra ? { country: extra } : {}) } };
+  return { ...body, search_ms: Math.max(1, Date.now() - t0), rank: { ...statusBody(st), ...(extra ? { country: extra } : {}) } };
 }
 
 async function candidatesCached(userId: string, profile: Profile, opts: CandOpts, log: FastifyBaseLogger, rv: number) {
@@ -1132,7 +1133,7 @@ export async function matchingRoutes(app: FastifyInstance, opts: { model?: Model
     const q = request.query as Record<string, string | undefined>;
     const int = (v: string | undefined, def: number, min: number, max: number) => Math.min(Math.max(parseInt(v ?? '', 10) || def, min), max);
     const filters = parseCandidateFilters(q);
-    const limit = int(q.limit, 50, 1, 200), offset = int(q.offset, 0, 0, 1000);
+    const limit = int(q.limit, 50, 1, 200), offset = int(q.offset, 0, 0, 20_000);
     // below_min=N: also return up to N of the best candidates under the profile's min_score, as `below_min` (first page only).
     const belowMin = q.below_min ? int(q.below_min, 0, 0, 20) : 0;
     const profile = await getProfile(user.id);

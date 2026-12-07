@@ -107,7 +107,23 @@ export const escapeLatex = (s: string) => s.replace(/[\\&%$#_{}~^]/g, (c) => ESC
 // ---------------------------------------------------------------- outline and splice
 
 interface Span { start: number; cStart: number; cEnd: number; end: number }
-export interface LatexOutline { outline: Outline; spans: Map<string, Span>; summary: Span | null }
+interface SkillLine {
+  prefix: string;
+  suffix: string;
+  category: string;
+  style: 'braced_colon' | 'colon_inside' | 'colon_outside' | 'plain';
+  items: string[];
+}
+export interface SkillsSpan {
+  start: number;
+  end: number;
+  categories: SkillLine[];
+  seps: string[];
+  defaultSep: string;
+  flatSep: string;
+  rawByKey: Map<string, string>;
+}
+export interface LatexOutline { outline: Outline; spans: Map<string, Span>; summary: Span | null; skillsSpan?: SkillsSpan | null }
 
 /** Comments blanked to spaces, so every index still points at the same byte of the source. */
 const maskComments = (tex: string) => tex.replace(/(^|[^\\](?:\\\\)*)(%.*)$/gm, (_m, pre, c) => pre + ' '.repeat(c.length));
@@ -123,38 +139,193 @@ function closingBrace(s: string, open: number): number {
 }
 const balanced = (s: string) => closingBrace(`{${s}}`, 0) === s.length + 1;
 
-const SIMPLE = new Set(['textbf', 'textit', 'emph', 'underline', 'texttt', 'small', 'footnotesize', 'normalsize']);
+const SIMPLE = new Set([
+  'textbf', 'textit', 'emph', 'underline', 'texttt', 'small', 'footnotesize', 'normalsize',
+  'textsc', 'textrm', 'textsf', 'textsl', 'textmd', 'textup', 'bfseries', 'itshape', 'scshape',
+  'rmfamily', 'sffamily', 'ttfamily', 'scriptsize', 'tiny', 'large', 'Large',
+  'textbar', 'textbullet', 'textendash', 'textemdash', 'textasciitilde', 'textasciicircum',
+  'textbackslash', 'textgreater', 'textless', 'textregistered', 'texttrademark', 'ldots', 'dots',
+  'vspace', 'hspace', 'noindent', 'enquote', 'LaTeX', 'TeX',
+]);
 /** Whether a rewrite (plain text, escaped) can replace this content without losing markup: only inline styling. */
 const simple = (content: string) =>
   [...content.matchAll(/\\([A-Za-z@]+)/g)].every((m) => SIMPLE.has(m[1])) && !/\$|\\\\/.test(content.replace(/\\\$/g, ''));
 
-/** The bullets and summary of a LaTeX resume, as an outline with each unit's place in the source. */
+interface SecHeading { index: number; end: number; heading: string; level: 1 | 2 }
+function findSections(masked: string, start: number, end: number): SecHeading[] {
+  const out: SecHeading[] = [];
+  const re = /\\(sub)?section\*?\s*(?:\[[^\]]*\])?\s*\{/g;
+  re.lastIndex = start;
+  for (let m = re.exec(masked); m && m.index < end; m = re.exec(masked)) {
+    const open = m.index + m[0].length - 1;
+    const close = closingBrace(masked, open);
+    if (close < 0 || close >= end) continue;
+    out.push({ index: m.index, end: close + 1, heading: masked.slice(open + 1, close), level: m[1] ? 2 : 1 });
+    re.lastIndex = close + 1;
+  }
+  return out;
+}
+
+const SUMMARY_HEAD_RE = /^(?:(?:professional|profile|career|executive)\s+)?(?:summary|profile|objective|about(?:\s+me)?)$/i;
+const SKILLS_HEAD_RE = /^(?:(?:technical|core|key|relevant|primary|programming)\s+)?(?:skills|competencies|technologies|tech\s+stack|tools(?:\s*&\s*technologies)?)$/i;
+const skillKey = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+
+function splitTopLevelItems(raw: string): { items: string[]; sep: string } {
+  // Detect primary delimiter outside braces: comma vs pipe/\textbar.
+  let pipes = 0, commas = 0, depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '\\') {
+      if (raw.slice(i).startsWith('\\textbar')) pipes++;
+      i++;
+      continue;
+    }
+    if (raw[i] === '{') depth++;
+    else if (raw[i] === '}') depth = Math.max(0, depth - 1);
+    else if (depth === 0) {
+      if (raw[i] === '|') pipes++;
+      else if (raw[i] === ',') commas++;
+    }
+  }
+  const usePipe = pipes > commas && pipes > 0;
+  const parts: string[] = [];
+  let cur = '';
+  depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (usePipe && depth === 0 && raw.startsWith('\\textbar{}', i)) {
+      parts.push(cur); cur = ''; i += 9; continue;
+    }
+    if (usePipe && depth === 0 && raw.startsWith('\\textbar', i) && !/[A-Za-z@]/.test(raw[i + 8] ?? '')) {
+      parts.push(cur); cur = ''; i += 7; continue;
+    }
+    if (raw[i] === '\\') { cur += raw.slice(i, i + 2); i++; continue; }
+    if (raw[i] === '{') depth++;
+    else if (raw[i] === '}') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (usePipe ? raw[i] === '|' : raw[i] === ',')) {
+      parts.push(cur); cur = ''; continue;
+    }
+    cur += raw[i];
+  }
+  if (cur.trim()) parts.push(cur);
+  const items = parts.map((p) => p.trim()).filter(Boolean);
+  const sep = usePipe ? (raw.includes('\\textbar') ? ' \\textbar{} ' : ' | ') : ', ';
+  return { items, sep };
+}
+
+function parseSkillsRegion(tex: string, start: number, end: number): { skills: string[]; span: SkillsSpan } | null {
+  let cStart = start;
+  let cEnd = end;
+  while (cStart < cEnd && /\s/.test(tex[cStart])) cStart++;
+  while (cEnd > cStart && /\s/.test(tex[cEnd - 1])) cEnd--;
+  if (cStart >= cEnd) return null;
+
+  const rawSlice = tex.slice(cStart, cEnd);
+  // Split top-level lines separated by \\ (optionally with [..])
+  const lines: string[] = [];
+  const seps: string[] = [];
+  let cur = '', depth = 0;
+  for (let i = 0; i < rawSlice.length; i++) {
+    if (rawSlice[i] === '{') { depth++; cur += rawSlice[i]; continue; }
+    if (rawSlice[i] === '}') { depth = Math.max(0, depth - 1); cur += rawSlice[i]; continue; }
+    if (depth === 0 && rawSlice[i] === '\\' && rawSlice[i + 1] === '\\') {
+      const rest = rawSlice.slice(i + 2);
+      const sepMatch = /^(\s*(?:\[[^\]]*\])?\s*)/.exec(rest);
+      const sep = '\\\\' + (sepMatch ? sepMatch[1] : '');
+      lines.push(cur);
+      seps.push(sep);
+      cur = '';
+      i += sep.length - 1;
+      continue;
+    }
+    if (rawSlice[i] === '\\') { cur += rawSlice.slice(i, i + 2); i++; continue; }
+    cur += rawSlice[i];
+  }
+  if (cur.trim()) lines.push(cur);
+
+  const rawByKey = new Map<string, string>();
+  const categories: SkillLine[] = [];
+  const allSkills: string[] = [];
+
+  for (const line of lines) {
+    const m1 = /^(\s*\\textbf\s*\{([^}]*)\}\s*\{\s*:\s*)([\s\S]*?)(\}\s*)$/.exec(line);
+    const m2 = m1 ? null : /^(\s*\\textbf\s*\{([^}]*):\s*\}\s*)([\s\S]*)$/.exec(line);
+    const m3 = m1 || m2 ? null : /^(\s*\\textbf\s*\{([^}]*)\}\s*:\s*)([\s\S]*)$/.exec(line);
+    const m4 = m1 || m2 || m3 ? null : /^(\s*([A-Za-z][^:\\\n]{0,32}):\s+)([\s\S]*)$/.exec(line);
+    const m = m1 ?? m2 ?? m3 ?? m4;
+    if (m) {
+      const prefix = m[1];
+      const category = latexToText(m[2]).replace(/:\s*$/, '').trim();
+      const body = m[3];
+      const suffix = m1 ? m1[4] : '';
+      const style: SkillLine['style'] = m1 ? 'braced_colon' : m2 ? 'colon_inside' : m3 ? 'colon_outside' : 'plain';
+      const { items: rawItems } = splitTopLevelItems(body);
+      const items: string[] = [];
+      for (const rawItem of rawItems) {
+        const plain = latexToText(rawItem);
+        if (!plain) continue;
+        const k = skillKey(plain);
+        if (!rawByKey.has(k)) rawByKey.set(k, rawItem);
+        items.push(plain);
+        allSkills.push(plain);
+      }
+      categories.push({ prefix, suffix, category, style, items });
+    }
+  }
+
+  if (categories.length > 0 && categories.length === lines.length) {
+    const deduped = [...new Set(allSkills)];
+    if (!deduped.length) return null;
+    const defaultSep = seps[0] ?? ' \\\\\n ';
+    return {
+      skills: deduped,
+      span: { start: cStart, end: cEnd, categories, seps, defaultSep, flatSep: ', ', rawByKey },
+    };
+  }
+
+  // Flat list of skills (e.g. classic.tex or resumeToLatex)
+  const { items: rawItems, sep: flatSep } = splitTopLevelItems(rawSlice.replace(/\\\\(\[[^\]]*\])?/g, ', '));
+  const skills: string[] = [];
+  for (const rawItem of rawItems) {
+    const plain = latexToText(rawItem);
+    if (!plain) continue;
+    const k = skillKey(plain);
+    if (!rawByKey.has(k)) rawByKey.set(k, rawItem);
+    skills.push(plain);
+  }
+  const deduped = [...new Set(skills)];
+  if (!deduped.length) return null;
+  return {
+    skills: deduped,
+    span: { start: cStart, end: cEnd, categories: [], seps: [], defaultSep: ' \\\\\n ', flatSep, rawByKey },
+  };
+}
+
+/** The bullets, skills and summary of a LaTeX resume, as an outline with each unit's place in the source. */
 export function latexOutline(tex: string): LatexOutline {
   const masked = maskComments(tex);
   const bodyStart = masked.search(/\\begin\s*\{document\}/);
   const bodyEnd = masked.search(/\\end\s*\{document\}/);
   const body = { start: bodyStart, end: bodyEnd > bodyStart ? bodyEnd : masked.length };
+  const sections = findSections(masked, body.start, body.end);
 
   // alone: an \item whose text runs into a nested list; it must not move without the list, so it never moves.
-  const units: Array<Span & { fixed: boolean; text: string; alone?: boolean }> = [];
+  let units: Array<Span & { fixed: boolean; text: string; alone?: boolean }> = [];
   const item = /\\resume(?:Sub)?Item\s*\{|\\item(?![A-Za-z@])/g;
   item.lastIndex = body.start;
   for (let m = item.exec(masked); m && m.index < body.end; m = item.exec(masked)) {
     let span: Span;
-    let fixed = false;
     let alone = false;
     if (m[0].startsWith('\\resume')) {
       const open = m.index + m[0].length - 1;
       const close = closingBrace(masked, open);
       if (close < 0) continue;
       span = { start: m.index, cStart: open + 1, cEnd: close, end: close + 1 };
-      // \resumeItem{Title}{Description}, the older two-argument form: kept as written, can still move.
+      // \resumeItem{Title}{Description}: tailor the description while preserving {Title} verbatim.
       const next = /^\s*\{/.exec(masked.slice(close + 1));
       if (next) {
-        const close2 = closingBrace(masked, close + next[0].length);
+        const open2 = close + next[0].length;
+        const close2 = closingBrace(masked, open2);
         if (close2 < 0) continue;
-        span = { ...span, cEnd: close2, end: close2 + 1 };
-        fixed = true;
+        span = { start: m.index, cStart: open2 + 1, cEnd: close2, end: close2 + 1 };
       }
       item.lastIndex = span.end;
     } else {
@@ -173,11 +344,54 @@ export function latexOutline(tex: string): LatexOutline {
     const content = tex.slice(span.cStart, span.cEnd);
     const text = latexToText(content);
     if (!text) continue;
-    units.push({ ...span, text, alone, fixed: fixed || !simple(masked.slice(span.cStart, span.cEnd)) });
+    units.push({ ...span, text, alone, fixed: !simple(masked.slice(span.cStart, span.cEnd)) });
   }
 
-  const sections = [...masked.matchAll(/\\section\*?\s*\{([^}]*)\}/g)];
-  const sectionAt = (i: number) => latexToText(sections.filter((s) => s.index < i).at(-1)?.[1] ?? '');
+  // Skills section (0 or 1 item block like jake.tex, classic.tex, plain.tex, resumeToLatex).
+  // Sections with 2+ \item units stay in `groups` so each categorized bullet can still be rewritten/reordered individually.
+  let skills: string[] = [];
+  let skillsSpan: SkillsSpan | null = null;
+  const skillSecIdx = sections.findIndex((s) => SKILLS_HEAD_RE.test(latexToText(s.heading)));
+  if (skillSecIdx >= 0) {
+    const sec = sections[skillSecIdx];
+    const nextSec = sections.slice(skillSecIdx + 1).find((s) => s.level <= sec.level);
+    const secEnd = nextSec ? nextSec.index : body.end;
+    const unitsInSkills = units.filter((u) => u.start >= sec.end && u.end <= secEnd);
+    if (unitsInSkills.length <= 1) {
+      const region = masked.slice(sec.end, secEnd);
+      let regStart = sec.end;
+      let regEnd = secEnd;
+      let canParse = false;
+      const itemWrap = /\\item\s*\{/.exec(region);
+      if (itemWrap) {
+        const open = sec.end + itemWrap.index + itemWrap[0].length - 1;
+        const close = closingBrace(masked, open);
+        if (close > open && close < secEnd) {
+          regStart = open + 1;
+          regEnd = close;
+          canParse = true;
+        }
+      } else if (unitsInSkills.length === 1) {
+        regStart = unitsInSkills[0].cStart;
+        regEnd = unitsInSkills[0].cEnd;
+        canParse = true;
+      } else if (!/\\begin|\\resume/.test(region)) {
+        canParse = true;
+      }
+      if (canParse) {
+        const parsedSkills = parseSkillsRegion(tex, regStart, regEnd);
+        if (parsedSkills) {
+          skills = parsedSkills.skills;
+          skillsSpan = parsedSkills.span;
+          if (unitsInSkills.length === 1) {
+            units = units.filter((u) => u !== unitsInSkills[0]);
+          }
+        }
+      }
+    }
+  }
+
+  const sectionAt = (i: number) => latexToText(sections.filter((s) => s.level === 1 && s.index < i).at(-1)?.heading ?? sections.filter((s) => s.index < i).at(-1)?.heading ?? '');
   const spans = new Map<string, Span>();
   const groups: Outline['groups'] = [];
   let prevEnd = body.start;
@@ -186,7 +400,7 @@ export function latexOutline(tex: string): LatexOutline {
     const sameGroup = i > 0 && !u.alone && !units[i - 1].alone && masked.slice(units[i - 1].end, u.start).trim() === '';
     if (!sameGroup) {
       const lastSection = sections.filter((s) => s.index < u.start).at(-1);
-      const from = Math.max(prevEnd, lastSection ? lastSection.index + lastSection[0].length : 0);
+      const from = Math.max(prevEnd, lastSection ? lastSection.end : 0);
       const context = latexToText(tex.slice(from, u.start)).slice(-100).trim();
       const section = sectionAt(u.start);
       groups.push({ id: `g${groups.length + 1}`, label: [section, context].filter(Boolean).join(': ') || 'Bullets', units: [] });
@@ -203,21 +417,26 @@ export function latexOutline(tex: string): LatexOutline {
   let summary: Span | null = null;
   let summaryText = '';
   let summaryFixed = false;
-  const head = /\\section\*?\s*\{\s*(?:professional\s+|profile\s+|career\s+)?(?:summary|profile|objective|about(?:\s+me)?)\s*\}/i.exec(masked.slice(body.start, body.end));
-  if (head) {
-    const from = body.start + head.index + head[0].length;
-    const next = masked.slice(from, body.end).search(/\\section|\\end\s*\{document\}/);
-    const region = masked.slice(from, next < 0 ? body.end : from + next);
+  const headIdx = sections.findIndex((s) => SUMMARY_HEAD_RE.test(latexToText(s.heading)));
+  if (headIdx >= 0) {
+    const head = sections[headIdx];
+    const from = head.end;
+    const nextSec = sections[headIdx + 1];
+    const stopIdx = nextSec ? nextSec.index : body.end;
+    const region = masked.slice(from, stopIdx);
     if (!/\\begin|\\item|\\resume/.test(region) && latexToText(region)) {
       const lead = region.length - region.trimStart().length;
+      const trimmedEndStr = region.replace(/(?:\s*(?:\\\\(?:\[[^\]]*\])?|\\vspace\s*\{[^}]*\}))*\s*$/, '');
       const cStart = from + lead;
-      const cEnd = from + region.trimEnd().length;
-      summary = { start: cStart, cStart, cEnd, end: cEnd };
-      summaryText = latexToText(tex.slice(cStart, cEnd));
-      summaryFixed = !simple(masked.slice(cStart, cEnd)) || !balanced(masked.slice(cStart, cEnd));
+      const cEnd = from + trimmedEndStr.length;
+      if (cEnd > cStart) {
+        summary = { start: cStart, cStart, cEnd, end: cEnd };
+        summaryText = latexToText(tex.slice(cStart, cEnd));
+        summaryFixed = !simple(masked.slice(cStart, cEnd)) || !balanced(masked.slice(cStart, cEnd));
+      }
     }
   }
-  return { outline: { summary: summaryText, ...(summaryFixed ? { summaryFixed } : {}), skills: [], groups }, spans, summary };
+  return { outline: { summary: summaryText, ...(summaryFixed ? { summaryFixed } : {}), skills, groups }, spans, summary, skillsSpan };
 }
 
 /** Inserts a space between a control word (e.g. \item) and leading letters so LaTeX never merges them into \itemWord. */
@@ -229,12 +448,32 @@ function spliceSafe(prefix: string, content: string): string {
 function rewriteContent(original: string, text: string): string {
   const wrap = /^(\s*\\(?:small|footnotesize)\s*\{)([\s\S]*)(\}\s*)$/.exec(original);
   if (wrap) return wrap[1] + rewriteContent(wrap[2], text) + wrap[3];
-  let out = escapeLatex(text);
+  const base = escapeLatex(text);
+  const claimed: Array<{ start: number; end: number; macro: string; inner: string }> = [];
   for (const m of original.matchAll(/\\(textbf|textit|emph)\{((?:[^{}\\]|\\[%&$#_{}])+)\}/g)) {
     const phrase = escapeLatex(latexToText(m[2]));
-    const at = phrase ? out.indexOf(phrase) : -1;
-    if (at >= 0) out = `${out.slice(0, at)}\\${m[1]}{${phrase}}${out.slice(at + phrase.length)}`;
+    if (!phrase) continue;
+    let searchFrom = 0;
+    while (searchFrom <= base.length - phrase.length) {
+      const at = base.indexOf(phrase, searchFrom);
+      if (at < 0) break;
+      const end = at + phrase.length;
+      const overlaps = claimed.some((r) => at < r.end && end > r.start);
+      if (!overlaps) {
+        claimed.push({ start: at, end, macro: m[1], inner: phrase });
+        break;
+      }
+      searchFrom = at + 1;
+    }
   }
+  claimed.sort((a, b) => a.start - b.start);
+  let out = '';
+  let pos = 0;
+  for (const r of claimed) {
+    out += base.slice(pos, r.start) + `\\${r.macro}{${r.inner}}`;
+    pos = r.end;
+  }
+  out += base.slice(pos);
   return original.match(/^\s*/)![0] + out; // keep "\item Text" from becoming the undefined command "\itemText"
 }
 
@@ -279,12 +518,68 @@ export function applyDeterministicLatexFixes(tex: string, compileError?: string)
     .join('\n');
 }
 
+function renderSkillsSpan(span: SkillsSpan, skills: string[]): string {
+  const fmt = (s: string) => span.rawByKey.get(skillKey(s)) ?? escapeLatex(s);
+  if (!span.categories.length) {
+    return skills.map(fmt).join(span.flatSep);
+  }
+  const catOf = new Map<string, number>();
+  span.categories.forEach((c, idx) => {
+    for (const item of c.items) catOf.set(skillKey(item), idx);
+  });
+  const buckets: string[][] = span.categories.map(() => []);
+  const extra: string[] = [];
+  for (const s of skills) {
+    const idx = catOf.get(skillKey(s));
+    if (idx !== undefined) buckets[idx].push(s);
+    else extra.push(s);
+  }
+  if (extra.length) {
+    // Place newly surfaced / added skills into a fitting catch-all category or append an Additional line in matching style.
+    const catchAllIdx = span.categories.findIndex((c) => /\b(?:tools?|tech(?:nologies)?|frameworks?|platforms?|other|additional|skills)\b/i.test(c.category));
+    if (catchAllIdx >= 0) {
+      buckets[catchAllIdx].push(...extra);
+    } else {
+      const sample = span.categories[span.categories.length - 1];
+      const indent = /^(\s*)/.exec(sample.prefix)?.[1] ?? '';
+      const extraLine: SkillLine = {
+        prefix: sample.style === 'braced_colon' ? `${indent}\\textbf{Additional}{: `
+          : sample.style === 'colon_inside' ? `${indent}\\textbf{Additional:} `
+          : sample.style === 'colon_outside' ? `${indent}\\textbf{Additional}: `
+          : `${indent}Additional: `,
+        suffix: sample.suffix,
+        category: 'Additional',
+        style: sample.style,
+        items: extra,
+      };
+      const renderedLines = span.categories
+        .map((c, idx) => (buckets[idx].length ? `${c.prefix}${buckets[idx].map(fmt).join(', ')}${c.suffix}` : null))
+        .filter((l): l is string => l !== null);
+      renderedLines.push(`${extraLine.prefix}${extra.map(fmt).join(', ')}${extraLine.suffix}`);
+      let out = renderedLines[0];
+      for (let i = 1; i < renderedLines.length; i++) {
+        out += (span.seps[i - 1] ?? span.defaultSep) + renderedLines[i];
+      }
+      return out;
+    }
+  }
+  const rendered = span.categories
+    .map((c, idx) => (buckets[idx].length ? `${c.prefix}${buckets[idx].map(fmt).join(', ')}${c.suffix}` : null))
+    .filter((l): l is string => l !== null);
+  if (!rendered.length) return '';
+  let out = rendered[0];
+  for (let i = 1; i < rendered.length; i++) {
+    out += (span.seps[i - 1] ?? span.defaultSep) + rendered[i];
+  }
+  return out;
+}
+
 /**
- * The document with the applied plan: rewritten contents and reordered bullets spliced in; nothing else changes.
- * Chat may remove bullets (the group's last slots go, with the whitespace before them) and add them (written like the
- * group's last plain bullet, after its last slot, with the same separator).
+ * The document with the applied plan: rewritten contents, reordered/surfaced skills, and reordered bullets spliced in;
+ * nothing else changes. Chat may remove bullets (the group's last slots go, with the whitespace before them) and add
+ * them (written like the group's last plain bullet, after its last slot, with the same separator).
  */
-export function applyLatex(tex: string, parsed: LatexOutline, applied: { summary: string; groups: Outline['groups'] }): string {
+export function applyLatex(tex: string, parsed: LatexOutline, applied: { summary: string; skills?: string[]; groups: Outline['groups'] }): string {
   const edits: Array<{ start: number; end: number; text: string }> = [];
   const original = new Map(parsed.outline.groups.flatMap((g) => g.units.map((u) => [u.id, u.text] as const)));
   for (const g of applied.groups) {
@@ -314,6 +609,11 @@ export function applyLatex(tex: string, parsed: LatexOutline, applied: { summary
   }
   const s = parsed.summary;
   if (s && applied.summary !== parsed.outline.summary) edits.push({ start: s.start, end: s.end, text: rewriteContent(tex.slice(s.start, s.end), applied.summary) });
+  const sk = parsed.skillsSpan;
+  if (sk && applied.skills && applied.skills.length && applied.skills.join('|') !== parsed.outline.skills.join('|')) {
+    const rendered = renderSkillsSpan(sk, applied.skills);
+    if (rendered) edits.push({ start: sk.start, end: sk.end, text: rendered });
+  }
   return edits.sort((a, b) => b.start - a.start).reduce((out, e) => spliceSafe(out.slice(0, e.start), e.text) + out.slice(e.end), tex);
 }
 

@@ -314,7 +314,7 @@ export interface AccountImport {
 /** similarity is cosine 0..1 (a ranking signal, not a percent of fit); score is the LLM score 0–100 once that job was scored. */
 /** score is the AI score 0-100 once the job was scored; the rest is the no-AI estimate (absent on an API without it). */
 export interface Candidate extends Estimate { job: Job; similarity: number | null }
-export interface CandidatesResponse { mode: 'vector' | 'hybrid' | 'keyword' | 'exact' | 'skill_overlap'; has_more?: boolean; /** The stored list's count under the filters (first page of an exact list). */ total?: number | null; rank?: RankAllStatus; candidates: Candidate[]; total_estimated?: boolean; applied?: { max_depth?: number; dropped_filters?: string[] }; min_score?: number; hidden_below_min?: number; below_min?: Candidate[] }
+export interface CandidatesResponse { mode: 'vector' | 'hybrid' | 'keyword' | 'exact' | 'skill_overlap'; has_more?: boolean; /** The stored list's count under the filters (first page of an exact list). */ total?: number | null; rank?: RankAllStatus; candidates: Candidate[]; total_estimated?: boolean; applied?: { max_depth?: number; dropped_filters?: string[] }; min_score?: number; hidden_below_min?: number; below_min?: Candidate[]; search_ms?: number; /** Internal query key tag for keepPreviousData staleness checks. */ _q?: string }
 /** POST /v1/searches: the query of GET /v1/jobs, kept to run later. 409 limit_reached at 21; 404 on an older API. */
 export interface AppNotification {
   id: string; kind: 'platform' | 'suggestion' | 'alert'; broadcast?: boolean; title: string; body: string; link: string | null;

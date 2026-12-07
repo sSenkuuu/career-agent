@@ -5,9 +5,12 @@ import type { Job, JobDetailResponse, JobsResponse } from './api';
 import type { ForYouFilters } from './matchEstimate';
 import { getEvaluations, saveEvaluations } from './evaluations';
 import { getStoredProfile } from './profileStorage';
-import { evaluateJobs } from './saas/ai';
-import { ApiError as SaasApiError, saas } from './saas/client';
+import { AiGateError, evaluateJobs } from './saas/ai';
+import { ApiError as SaasApiError, saas, type AiJob } from './saas/client';
+import { evaluateCreditCost } from './saas/limits';
 import { addLog } from './logger';
+
+export { evaluateCreditCost };
 
 /**
  * Batch triage that outlives the page: it walks the whole result set (not just the rows on screen), then scores
@@ -16,6 +19,7 @@ import { addLog } from './logger';
  */
 export const BATCH = 20;
 const PAGE = 50;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type RunState = {
   phase: 'idle' | 'collecting' | 'evaluating' | 'done';
@@ -24,10 +28,11 @@ export type RunState = {
   scored: number;
   skipped: number;
   failure: string | null;
+  note: string | null;
   stopping: boolean;
 };
 
-const IDLE: RunState = { phase: 'idle', target: 0, found: 0, scored: 0, skipped: 0, failure: null, stopping: false };
+const IDLE: RunState = { phase: 'idle', target: 0, found: 0, scored: 0, skipped: 0, failure: null, note: null, stopping: false };
 let state: RunState = IDLE;
 const listeners = new Set<() => void>();
 const set = (patch: Partial<RunState>) => {
@@ -47,13 +52,19 @@ export function useEvaluationRun(): RunState {
 
 export const isRunning = () => state.phase === 'collecting' || state.phase === 'evaluating';
 export function stopRun() {
-  if (isRunning()) set({ stopping: true });
+  if (isRunning()) set({ stopping: true, note: null });
 }
 export function clearRun() {
   if (!isRunning()) set(IDLE);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function sleepAbortable(ms: number) {
+  const end = Date.now() + ms;
+  while (Date.now() < end && !state.stopping) {
+    await sleep(Math.min(500, end - Date.now()));
+  }
+}
 
 /**
  * The job index allows about 100 requests a minute per client. A long run can cross that, so a 429 (or a network
@@ -72,7 +83,47 @@ async function callPatiently<T>(fn: () => Promise<T>): Promise<T> {
       const retryable = !isSaasLimit && !isApiLimit && (status === 0 || status === 429 || status >= 500);
       if (!retryable || attempt >= waits.length || state.stopping) throw e;
       const retryAfter = e instanceof ApiError && e.retryAfterSecs ? e.retryAfterSecs * 1000 : waits[attempt];
-      await sleep(retryAfter);
+      await sleepAbortable(retryAfter);
+    }
+  }
+}
+
+/**
+ * Evaluate one 20-job batch with resilience for large multi-batch runs (e.g. 500–1,000 jobs):
+ * - A per-minute rate limit (`429 ai_limit` with `scope: 'minute'`) pauses until the minute window resets and resumes.
+ * - Transient upstream/network errors back off and retry a few times.
+ * - Auth, credit exhaustion (`402`), daily/monthly limits, and `ai_paused` fail fast.
+ */
+async function evaluateBatchPatiently(usable: AiJob[]) {
+  const transientWaits = [2_000, 8_000, 20_000];
+  let transientAttempt = 0;
+  let minuteAttempt = 0;
+  for (;;) {
+    try {
+      return await evaluateJobs(usable, getStoredProfile());
+    } catch (e) {
+      if (state.stopping) throw e;
+      if (e instanceof AiGateError) {
+        if (e.status === 429 && e.code === 'ai_limit' && /minute/i.test(e.scope ?? '') && minuteAttempt < 4) {
+          minuteAttempt++;
+          const resetMs = e.resetsAt ? Date.parse(e.resetsAt) - Date.now() + 500 : 15_000;
+          const waitMs = Number.isFinite(resetMs) ? Math.min(Math.max(resetMs, 5_000), 65_000) : 15_000;
+          set({ note: 'Paused briefly for per-minute AI rate limit — resuming…' });
+          await sleepAbortable(waitMs);
+          set({ note: null });
+          if (state.stopping) throw e;
+          continue;
+        }
+        throw e;
+      }
+      const status = e instanceof SaasApiError ? e.status : e instanceof ApiError ? e.status : 0;
+      const retryable = status === 0 || status >= 500;
+      if (!retryable || transientAttempt >= transientWaits.length) throw e;
+      const waitMs = transientWaits[transientAttempt++];
+      set({ note: 'Temporary server hiccup — retrying batch…' });
+      await sleepAbortable(waitMs);
+      set({ note: null });
+      if (state.stopping) throw e;
     }
   }
 }
@@ -100,12 +151,11 @@ type Candidate = { id: string; title: string; company: string; location?: string
 const textOf = (j: Job & { excerpt?: string | null }) => j.excerpt || j.description || j.cleaned_description || j.raw_description || '';
 
 async function scoreQueue(queue: Candidate[], onBatch?: () => void) {
-  // Score them, BATCH at a time, fetching a description only where the list carried none.
-  set({ phase: 'evaluating', target: queue.length });
+  // Score them, BATCH at a time. UUID-backed CareerAgent postings omit detail fetches because POST /v1/ai/evaluate resolves descriptions from DB directly.
+  set({ phase: 'evaluating', target: queue.length, note: null });
   for (let i = 0; i < queue.length && !state.stopping; i += BATCH) {
-    // Only needed when the API did not send excerpts; kept to a few at a time to stay under its rate limit.
     const batch = await mapLimited(queue.slice(i, i + BATCH), 3, async (c) => {
-      if (c.description) return c;
+      if (c.description || UUID_RE.test(c.id)) return c;
       try {
         const d = await fetchPatiently<JobDetailResponse>(`/v1/jobs/${c.id}`);
         return { ...c, description: textOf(d.job) };
@@ -113,24 +163,32 @@ async function scoreQueue(queue: Candidate[], onBatch?: () => void) {
         return c;
       }
     });
-    const usable = batch.filter((c) => c.description).map((c) => ({ ...c, description: c.description.slice(0, 4000) }));
-    const skipped = batch.length - usable.length;
+    const usable: AiJob[] = batch
+      .filter((c) => Boolean(c.description) || UUID_RE.test(c.id))
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        company: c.company,
+        ...(c.location ? { location: c.location } : {}),
+        ...(c.description ? { description: c.description.slice(0, 4000) } : {}),
+      }));
     if (usable.length) {
       const now = new Date().toISOString();
-      const { results } = await evaluateJobs(usable, getStoredProfile());
+      const { results } = await evaluateBatchPatiently(usable);
       saveEvaluations(results.map((r) => ({ ...r, evaluatedAt: r.evaluatedAt || now })));
       addLog({
         endpoint: 'POST /v1/ai/evaluate',
         action: `Evaluate ${usable.length} postings`,
         timestamp: now,
         status: 200,
-        requestBody: { postings: usable.map((j) => `${j.title} · ${j.company}`) },
+        requestBody: { postings: usable.map((j) => `${j.title ?? j.id} · ${j.company ?? ''}`) },
         responseBody: { results },
       });
+      const skipped = Math.max(0, batch.length - results.length);
       set({ scored: state.scored + results.length, skipped: state.skipped + skipped });
       onBatch?.();
     } else {
-      set({ skipped: state.skipped + skipped });
+      set({ skipped: state.skipped + batch.length });
     }
   }
 }
@@ -170,9 +228,9 @@ export async function startRun(params: URLSearchParams, target: number, extra: J
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e);
     addLog({ endpoint: 'POST /v1/ai/evaluate', action: 'Evaluate postings', timestamp: new Date().toISOString(), status: 500, requestBody: {}, responseBody: { error: message } });
-    set({ failure: message });
+    set({ failure: message, note: null });
   } finally {
-    set({ phase: 'done', stopping: false });
+    set({ phase: 'done', stopping: false, note: null });
   }
 }
 
@@ -185,24 +243,34 @@ export async function startForYouRun(candFilters: ForYouFilters, target: number,
   set({ ...IDLE, phase: 'collecting', target });
   const done = new Set(Object.keys(getEvaluations()));
   const queue: Candidate[] = [];
+  const seenIds = new Set<string>();
   const take = (j: Job & { excerpt?: string | null }) => {
     if (queue.length >= target || done.has(j.id) || queue.some((q) => q.id === j.id)) return;
     queue.push({ id: j.id, title: j.title, company: j.company, location: j.location || undefined, description: textOf(j) });
   };
 
   try {
-    extra.forEach(take);
+    extra.forEach((j) => {
+      seenIds.add(j.id);
+      take(j);
+    });
     let offset = 0;
     let more = true;
     while (more && queue.length < target && !state.stopping) {
       const page = await callPatiently(() => saas().listCandidates({ ...candFilters, limit: PAGE, offset }));
+      let freshOnPage = 0;
       for (const c of page.candidates) {
+        if (!seenIds.has(c.job.id)) {
+          seenIds.add(c.job.id);
+          freshOnPage++;
+        }
         if (queue.length >= target) break;
         if (c.score == null && !done.has(c.job.id)) {
           take(c.job as Job & { excerpt?: string | null });
         }
       }
-      more = Boolean(page.has_more) && page.candidates.length > 0;
+      if (page.candidates.length === 0 || (offset > 0 && freshOnPage === 0)) break;
+      more = Boolean(page.has_more);
       offset += PAGE;
       set({ found: queue.length });
     }
@@ -211,8 +279,8 @@ export async function startForYouRun(candFilters: ForYouFilters, target: number,
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : String(e);
     addLog({ endpoint: 'POST /v1/ai/evaluate', action: 'Evaluate postings', timestamp: new Date().toISOString(), status: 500, requestBody: {}, responseBody: { error: message } });
-    set({ failure: message });
+    set({ failure: message, note: null });
   } finally {
-    set({ phase: 'done', stopping: false });
+    set({ phase: 'done', stopping: false, note: null });
   }
 }

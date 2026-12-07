@@ -130,12 +130,15 @@ export const countUrl = (f: PageFilters) => listUrl(f, { limit: '1' });
  * "About 1,200 matches, showing the first 100, refine your search to narrow it": the count, then how far this caller can page (`depth`, the API's max_depth).
  * A capped count never shows as a bare "1,000+". Never lower than `loaded`, the rows already on screen.
  */
-export function countLine(total: number, o: { capped?: boolean; estimated?: boolean; depth?: number; loaded?: number }, noun: string): string {
+export function countLine(total: number, o: { capped?: boolean; estimated?: boolean; depth?: number; loaded?: number; searchMs?: number }, noun: string): string {
   total = Math.max(total, o.loaded ?? 0);
   const n = countText(total, o.capped);
   const lead = o.estimated ? `About ${n}` : n;
+  const timing = typeof o.searchMs === 'number' && Number.isFinite(o.searchMs) && o.searchMs >= 0
+    ? ` (${o.searchMs < 1000 ? `${Math.max(1, Math.round(o.searchMs))}ms` : `${(o.searchMs / 1000).toFixed(2)}s`})`
+    : '';
   const depth = o.depth && o.depth > 0 && (o.capped || o.depth < total) ? `showing the first ${o.depth.toLocaleString('en-IN')}, refine your search to narrow it` : o.capped ? 'only the top results are listed' : '';
-  return `${lead} ${noun}${depth ? `, ${depth}` : ''}`;
+  return `${lead} ${noun}${timing}${depth ? `, ${depth}` : ''}`;
 }
 /** "1,000+" when the API stopped counting at its cap. */
 export const countText = (total: number, capped?: boolean) => `${total.toLocaleString('en-IN')}${capped ? '+' : ''}`;

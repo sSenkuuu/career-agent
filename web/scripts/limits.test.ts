@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CREDIT_WEIGHTS, KIND_OF, isPaidPlan, aiFailureText, allowanceLeft, cannotRecur, capNotice, limitInfo, resetDay, resetPhrase } from '../src/lib/saas/limits.ts';
+import { CREDIT_WEIGHTS, KIND_OF, isPaidPlan, aiFailureText, allowanceLeft, cannotRecur, capNotice, evaluateCreditCost, limitInfo, resetDay, resetPhrase } from '../src/lib/saas/limits.ts';
 
 test('resume_limit: free gets the upgrade path, Pro is told to delete one', () => {
   const free = limitInfo(409, { code: 'resume_limit', limit: 1 }, 'free');
@@ -161,4 +161,24 @@ test('CREDIT_WEIGHTS and allowanceLeft reflect tailor=2 and resume_chat=1', () =
   assert.equal(allowanceLeft(oneLeft, 'resume_chat'), 1);
 
   assert.equal(allowanceLeft({ creditsIncluded: 45, creditsUsed: 8, features: { draft: { used: 1, limit: 4 } } }, 'resume_chat'), 3);
+});
+
+test('evaluateCreditCost computes exact batch cost for any count without a 100-job cap', () => {
+  assert.equal(evaluateCreditCost(0), 0);
+  assert.equal(evaluateCreditCost(1), 0.5);
+  assert.equal(evaluateCreditCost(2), 2);
+  assert.equal(evaluateCreditCost(20), 2);
+  assert.equal(evaluateCreditCost(21), 2.5);
+  assert.equal(evaluateCreditCost(100), 10);
+  assert.equal(evaluateCreditCost(1000), 100);
+  assert.equal(evaluateCreditCost(100, { evaluate: 1, evaluate_bulk: 3 }), 15);
+});
+
+test('ai_limit minute scope uses minute-rate-limit wording', () => {
+  const now = new Date('2026-10-18T10:00:00Z');
+  const soon = new Date('2026-10-18T10:01:00Z');
+  const m = limitInfo(429, { code: 'ai_limit', scope: 'minute', resets_at: soon.toISOString() }, 'pro', now);
+  assert.equal(m?.kind, 'ai_limit');
+  assert.equal(m?.upgrade, false);
+  assert.match(m!.message, /minute/);
 });

@@ -111,11 +111,19 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
     ([, q, i]: [string, string, number]) => {
       const load = () => saas().listCandidates({ ...JSON.parse(q), limit: PAGE_SIZE, offset: i * PAGE_SIZE });
       // The first page comes from the last visit at once (the server's ranking takes seconds when its own cache is cold) and is swapped for the fresh one when that arrives.
-      return i === 0 && session
-        ? swrFetch(`cand:${session.user.id}:${JSON.stringify([defaults.roles, defaults.keywords])}:${q}`, load, (d) => { void candMutateRef.current((pages) => (pages ? [d, ...pages.slice(1)] : [d])); })
+      const req = i === 0 && session
+        ? swrFetch(
+            `cand:${session.user.id}:${JSON.stringify([defaults.roles, defaults.keywords])}:${q}`,
+            load,
+            (d) => {
+              const tagged = { ...d, _q: q };
+              void candMutateRef.current((pages) => (!pages || pages[0]?._q === q ? (pages ? [tagged, ...pages.slice(1)] : [tagged]) : pages));
+            }
+          )
         : load();
+      return req.then((d) => ({ ...d, _q: q }));
     },
-    { revalidateFirstPage: false, revalidateOnFocus: false, shouldRetryOnError: false }
+    { revalidateFirstPage: false, revalidateOnFocus: false, shouldRetryOnError: false, keepPreviousData: true }
   );
   useEffect(() => { candMutateRef.current = (fn) => candMutate(fn, { revalidate: false }); }, [candMutate]);
   const candidates = useMemo<Candidate[]>(() => (candPages ? candPages.flatMap((p) => p?.candidates ?? []) : []), [candPages]);
@@ -124,7 +132,8 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   const candFailed = Boolean(candError) && candidates.length === 0;
   // For you never falls back to the public feed: a failed or empty ranking shows its own error or empty state.
   const fromCand = candActive && !candPending;
-  const rankingPreparing = fromCand && candPages?.[0]?.mode === 'keyword' && !hasActiveFilters;
+  const candStale = fromCand && Boolean(candPages?.[0]) && candPages![0]._q !== candQuery && !candError;
+  const rankingPreparing = fromCand && !candStale && candPages?.[0]?.mode === 'keyword' && !hasActiveFilters;
   const candLoadingMore = candActive && candSize > 0 && candPages !== undefined && typeof candPages[candSize - 1] === 'undefined';
 
   const selectedJobId = pathId || searchParams.get('job') || '';
@@ -193,6 +202,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   // Not tied to isValidating: that flips a render late, and the old count would show for that moment.
   // The ranked list fetches no plain-feed page, so pages left over from the plain feed are not 'loading' then.
   const stale = !fromCand && Boolean(data?.[0]) && data![0]._k !== feedKey && !error;
+  const refreshing = stale || candStale;
 
   // Reset retry state when feedKey changes
   useEffect(() => {
@@ -354,16 +364,24 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
     };
     return by[sort] ? [...list].sort(by[sort]) : list;
   }, [fromCand, jobs, evaluations, aiOnly, sort]);
-  // Bulk selection (ids, capped); ids no longer in the list drop out of the count.
-  const [pickedIds, setPickedIds] = useState<Set<string>>(new Set());
+  // Bulk selection (ids, scoped to the active mode); ids no longer in the list drop out of the count.
+  const [pickedState, setPickedState] = useState<{ mode: 'all' | 'matches'; ids: Set<string> }>(() => ({ mode, ids: new Set() }));
+  const setPickedIds = useCallback((updater: Set<string> | ((prev: Set<string>) => Set<string>)) => {
+    setPickedState((s) => {
+      const base = s.mode === mode ? s.ids : new Set<string>();
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      return { mode, ids: next };
+    });
+  }, [mode]);
+  const pickedIds = useMemo(() => (pickedState.mode === mode ? pickedState.ids : new Set<string>()), [pickedState, mode]);
   const pickedJobs = useMemo(() => jobs.filter((j) => pickedIds.has(j.id)), [jobs, pickedIds]);
   const toggleJob = useCallback((job: Job, on: boolean) => setPickedIds((s) => {
     const n = new Set(s);
     if (!on) n.delete(job.id);
     else n.add(job.id);
     return n;
-  }), []);
-  const canBulk = Boolean(session) && hasProfile;
+  }), [setPickedIds]);
+  const canBulk = Boolean(session) && hasProfile && !allJobs;
   const evalRun = useEvaluationRun();
   const prevEvalPhaseRef = useRef(evalRun.phase);
   useEffect(() => {
@@ -389,18 +407,23 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   const total = hasStoredTotal ? storedTotal : countSource?.total;
   // How the count reads: capped, estimated, and how deep this caller can page (API `applied.max_depth`, else `max_depth`).
   const countHead = hasStoredTotal ? candPages?.[0] : countSource;
-  const countMeta = { capped: hasStoredTotal ? false : countSource?.total_capped, estimated: countHead?.total_estimated, depth: countHead?.applied?.max_depth ?? (countHead as JobsResponse | undefined)?.max_depth, loaded: jobs.length };
+  const searchMs = hasActiveFilters
+    ? fromCand
+      ? (candPages?.[0]?._q === candQuery ? candPages?.[0]?.search_ms : undefined) ?? countData?.search_ms
+      : (data?.[0]?._k === feedKey ? data[0].search_ms : undefined)
+    : undefined;
+  const countMeta = { capped: hasStoredTotal ? false : countSource?.total_capped, estimated: countHead?.total_estimated, depth: countHead?.applied?.max_depth ?? (countHead as JobsResponse | undefined)?.max_depth, loaded: jobs.length, searchMs };
   const dropped = (data?.[0]?._k === feedKey ? data[0].applied?.dropped_filters : undefined) ?? candPages?.[0]?.applied?.dropped_filters;
   const aiMin = sort === 'ai' && fromCand ? candPages?.[0]?.min_score : undefined;
   // An extra country being ranked: look again every few seconds until its list is ready.
   const countryBusy = countryRank?.state === 'running';
   usePoll(countryBusy, async () => { await candMutate(undefined, { revalidate: true }); });
   const last = data?.[data.length - 1];
-  const isLoadingInitialData = candPending || (!fromCand && !data && !error);
-  const isLoadingMore = isLoadingInitialData || (fromCand ? candLoadingMore : size > 0 && data !== undefined && typeof data[size - 1] === 'undefined');
+  const isLoadingInitialData = candPending || (!fromCand && !candActive && !data && !error) || (refreshing && jobs.length === 0);
+  const isLoadingMore = isLoadingInitialData || (fromCand ? (!candStale && candLoadingMore) : (!stale && size > 0 && data !== undefined && typeof data[size - 1] === 'undefined'));
   // Only promise a resume step to someone who has one; no fake completion, the block just goes when data arrives.
   const loadSteps = allJobs ? ['Fetching fresh postings', 'Applying your filters'] : ['Fetching fresh postings', profileReady ? 'Reading your resume and skills' : 'Reading your preferences', profileReady ? 'Matching and ranking for you' : 'Matching with your preferences'];
-  const isEmpty = !isLoadingInitialData && !error && jobs.length === 0;
+  const isEmpty = !isLoadingInitialData && !refreshing && !error && jobs.length === 0;
   // Self-host: For you is rebuilt as crawls add jobs, so an empty list is usually one being built.
   const forYouEmpty = SELFHOST && mode === 'matches' && fromCand && !hasActiveFilters
     ? forYouEmptyText(candPages?.[0]?.rank) : null;
@@ -430,14 +453,14 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
     const io = new IntersectionObserver(
       (entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
-        if (fromCand) { if (!candValidating && !candError) setCandSize((n) => n + 1); }
+        if (fromCand) { if (!candValidating && !candError && !candStale) setCandSize((n) => n + 1); }
         else if (!isLoadingMore && !isValidating && !stale) setSize((s) => s + 1);
       },
       { root, rootMargin: '0px 0px 1600px 0px' }
     );
     io.observe(target);
     return () => io.disconnect();
-  }, [isReachingEnd, isLoadingMore, isValidating, stale, error, setSize, setCandSize, candValidating, candError, rawJobs.length, fromCand, jobs.length]);
+  }, [isReachingEnd, isLoadingMore, isValidating, stale, candStale, error, setSize, setCandSize, candValidating, candError, rawJobs.length, fromCand, jobs.length]);
 
   // Put the list back where this feed was left once enough pages have loaded to reach it, on mount, on a filter change
   // (a different feed, so usually the top) and when a phone closes a posting and the list shows again.
@@ -483,7 +506,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
 
   const summary = isLoadingInitialData
     ? 'Loading'
-    : stale
+    : refreshing
     ? 'Searching'
     : failedEmpty
     ? dailyLimit
@@ -557,7 +580,15 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
                 {([['all', '/jobs', 'Jobs'], ['matches', '/matches', 'For you']] as const).map(([m, to, label]) => (
                   <Link key={m} to={to + (searchParams.toString() ? '?' + searchParams.toString() : '')} replace state={m === 'all' ? { jobsTab: true } : undefined} aria-current={mode === m ? 'page' : undefined} className={cn('-mb-px border-b-2 px-2.5 py-2.5 text-sm font-medium', mode === m ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>{label}</Link>
                 ))}
-                <span className="ml-auto [&_button]:h-auto [&_button]:border-transparent [&_button]:bg-transparent [&_button]:px-2.5 [&_button]:py-2.5 [&_button]:rounded-none [&_button]:font-medium [&_button]:-mr-2.5">{sortMenu}</span>
+                <div className="ml-auto flex items-center gap-1">
+                  {canBulk && (
+                    <EvaluateTopControl
+                      filters={{ ...candFilters, ai_only: undefined }}
+                      onBatch={() => { void candMutate(undefined, { revalidate: true }); }}
+                    />
+                  )}
+                  <span className="[&_button]:h-auto [&_button]:border-transparent [&_button]:bg-transparent [&_button]:px-2.5 [&_button]:py-2.5 [&_button]:rounded-none [&_button]:font-medium [&_button]:-mr-2.5">{sortMenu}</span>
+                </div>
               </div>
               {canBulk && pickedJobs.length > 0 ? (
                 <BulkEvaluateBar picked={pickedJobs} page={shownJobs} onPick={(js) => setPickedIds(new Set(js.map((j) => j.id)))} onClear={() => setPickedIds(new Set())} />
@@ -568,39 +599,32 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
                   {summary}
                 </p>
                 {session && hasProfile && !allJobs && (
-                  <>
-                  <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                    {canBulk && (
-                      <EvaluateTopControl
-                        filters={{ ...candFilters, ai_only: undefined }}
-                        onBatch={() => { void candMutate(undefined, { revalidate: true }); }}
-                      />
-                    )}
-                  </div>
                   <RankAllControl className="ml-auto empty:hidden has-[[role=progressbar]]:w-full" country={countryRank} countryName={countryRank ? countryName(countryRank.code) : undefined} total={hasStoredTotal ? storedTotal : undefined} mode={candPages?.[0]?.mode} onRanked={setRankedLocal} onReady={() => { void candMutate(undefined, { revalidate: true }); }} />
-                  </>
                 )}
               </div>
               )}
               {evalRun.phase !== 'idle' && (
                 <div role="status" aria-live="polite" className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-3 py-2 text-xs">
-                  {evalRun.phase === 'collecting' ? (
-                    <span className="flex items-center gap-1.5 text-muted-foreground">
-                      <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                      Collecting unscored jobs ({evalRun.found}/{evalRun.target})…
-                    </span>
-                  ) : evalRun.phase === 'evaluating' ? (
-                    <span className="flex items-center gap-1.5 text-muted-foreground">
-                      <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                      Evaluating {evalRun.scored} of {evalRun.target} jobs{evalRun.skipped ? ` · ${evalRun.skipped} skipped` : ''}…
-                    </span>
-                  ) : evalRun.failure ? (
-                    <span className="text-destructive">{evalRun.failure}{evalRun.scored > 0 ? ` (${evalRun.scored} scored before stopping)` : ''}</span>
-                  ) : evalRun.scored > 0 || evalRun.skipped > 0 ? (
-                    <span className="text-foreground">Evaluated {evalRun.scored} {evalRun.scored === 1 ? 'job' : 'jobs'}{evalRun.skipped ? ` · ${evalRun.skipped} skipped` : ''}</span>
-                  ) : (
-                    <span className="text-muted-foreground">All matching jobs are already evaluated.</span>
-                  )}
+                  <div className="min-w-0 space-y-0.5">
+                    {evalRun.phase === 'collecting' ? (
+                      <span className="flex items-center gap-1.5 text-muted-foreground">
+                        <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                        Collecting unscored jobs ({evalRun.found}/{evalRun.target})…
+                      </span>
+                    ) : evalRun.phase === 'evaluating' ? (
+                      <span className="flex items-center gap-1.5 text-muted-foreground">
+                        <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                        Evaluating {evalRun.scored} of {evalRun.target} jobs{evalRun.skipped ? ` · ${evalRun.skipped} skipped` : ''}…
+                      </span>
+                    ) : evalRun.failure ? (
+                      <span className="text-destructive">{evalRun.failure}{evalRun.scored > 0 ? ` (${evalRun.scored} scored before stopping)` : ''}</span>
+                    ) : evalRun.scored > 0 || evalRun.skipped > 0 ? (
+                      <span className="text-foreground">Evaluated {evalRun.scored} {evalRun.scored === 1 ? 'job' : 'jobs'}{evalRun.skipped ? ` · ${evalRun.skipped} skipped` : ''}</span>
+                    ) : (
+                      <span className="text-muted-foreground">All matching jobs are already evaluated.</span>
+                    )}
+                    {evalRun.note && <p className="text-[11px] text-muted-foreground">{evalRun.note}</p>}
+                  </div>
                   {evalRun.phase === 'collecting' || evalRun.phase === 'evaluating' ? (
                     <button type="button" onClick={stopRun} disabled={evalRun.stopping} className="shrink-0 font-medium text-foreground underline underline-offset-2 hover:text-primary-text cursor-pointer disabled:opacity-50">
                       {evalRun.stopping ? 'Stopping…' : 'Stop'}
@@ -718,20 +742,27 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
                 )}
 
                 {mode === 'matches' && fromCand && (
-                  <NextSteps ready={ranked && !rankingPreparing && !countryBusy && !isLoadingInitialData && !stale && shownJobs.length > 0} job={sort === 'best' ? shownJobs[0] : undefined} />
+                  <NextSteps ready={ranked && !rankingPreparing && !countryBusy && !isLoadingInitialData && !refreshing && shownJobs.length > 0} job={sort === 'best' ? shownJobs[0] : undefined} />
+                )}
+
+                {refreshing && jobs.length > 0 && (
+                  <div role="status" className="flex items-center gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+                    <Loader2 className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    <span>Updating matches…</span>
+                  </div>
                 )}
 
                 {shownJobs.length > 0 && !isLoadingInitialData && (
-                  <ul className={cn(stale && 'opacity-60 transition-opacity')} aria-busy={stale || undefined} onPointerOver={prefetchMarkdown} onFocus={prefetchMarkdown}>
+                  <ul className={cn(refreshing && 'opacity-60 transition-opacity')} aria-busy={refreshing || undefined} onPointerOver={prefetchMarkdown} onFocus={prefetchMarkdown}>
                     {shownJobs.map((job) => (
-                      <JobRow key={job.id} selecting={pickedIds.size > 0} checked={pickedIds.has(job.id)} onCheck={canBulk ? toggleJob : undefined} estimate={estimateOf[job.id]} evaluation={evaluationOf(job)} job={job} selected={selectedJob?.id === job.id} hasProfile={hasProfile && !allJobs} href={(mode === 'matches' ? '/matches/' : '/jobs/') + job.id + rowQuery} onSelect={handleSelectJob} />
+                      <JobRow key={job.id} selecting={canBulk && pickedIds.size > 0} checked={canBulk && pickedIds.has(job.id)} onCheck={canBulk ? toggleJob : undefined} estimate={estimateOf[job.id]} evaluation={evaluationOf(job)} job={job} selected={selectedJob?.id === job.id} hasProfile={hasProfile && !allJobs} href={(mode === 'matches' ? '/matches/' : '/jobs/') + job.id + rowQuery} onSelect={handleSelectJob} />
                     ))}
                     {!isReachingEnd && !error && !fromCand && <LoadingMore />}
                   </ul>
                 )}
                 <div ref={sentinelRef} aria-hidden="true" className="h-px" />
 
-                {fromCand && candLast?.has_more && (
+                {fromCand && !candStale && candLast?.has_more && (
                   <div className={candError ? 'flex justify-center p-3' : undefined}>
                     {candError ? (
                       <Button size="sm" onClick={() => candMutate()} disabled={candValidating}>Try again</Button>

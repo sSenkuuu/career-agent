@@ -1036,6 +1036,7 @@ async function countWhere(where: string, params: any[]): Promise<{ total?: numbe
 }
 
 async function searchJobRowsUncached(search: JobSearch): Promise<SearchResult> {
+  const t0 = Date.now();
   const tf = tierFilter(search.nlf ?? {});
   if (tf.tiers.length || tf.industries.length) search = { ...search, companyKeyIn: await companyKeysFor(tf.tiers, tf.industries) };
   const { qTerms, softTerms = [], includeExcerpt = false, sort, limit, offset, pref = {}, countries, sector } = search;
@@ -1132,6 +1133,7 @@ async function searchJobRowsUncached(search: JobSearch): Promise<SearchResult> {
   return {
     rows: dedupeRows(found, (r: any) => Date.parse(r.posted_at) || 0), total: c ? (totalCapped ? COUNT_CAP : Number(c.total ?? 0)) : null, ...(totalCapped ? { totalCapped } : {}),
     ...(outsideIndia ? { search: { mode: 'all' as const, terms: [], expanded: [], suggestions: [], note: 'slower_outside_india' as const } } : {}),
+    search_ms: Math.max(1, Date.now() - t0),
   };
 }
 

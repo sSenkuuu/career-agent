@@ -35,9 +35,10 @@ export function RankAllControl({ mode, onReady, onRanked, country, countryName, 
     };
   }, []);
 
+  const userId = session?.user?.id;
   // Check initial status on mount for signed-in users (resumes running poll if build in progress)
   useEffect(() => {
-    if (!session) return;
+    if (!userId) return;
     let active = true;
     saas()
       .rankAllStatus()
@@ -52,7 +53,7 @@ export function RankAllControl({ mode, onReady, onRanked, country, countryName, 
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [userId]);
 
   // While running (or refreshing): paused when the tab is hidden, backed off, capped. Home already polls a running
   // extra-country ranking, so this one stays quiet then.
