@@ -269,7 +269,7 @@ function PricingPlans() {
               </div>
               <ul className="space-y-3 border-t border-border pt-5 text-sm lg:border-l lg:border-t-0 lg:pl-10 lg:pt-0" aria-label="What self-hosted includes">
                 <li className="flex items-center gap-2 text-foreground"><Tick /> The whole app: search, filters, pipeline, autofill extension, AI scoring, tailored resumes and drafts</li>
-                <li className="flex items-center gap-2 text-foreground"><Tick /> You pick the company boards to crawl (a catalog of 1,600+ companies)</li>
+                <li className="flex items-center gap-2 text-foreground"><Tick /> You pick the company boards to crawl (a catalog of 4,500+ companies)</li>
                 <li className="flex items-center gap-2 text-foreground"><Tick /> Open source: AGPL-3.0 for the API, web app and crawler; MIT for the extension</li>
                 <li className="flex items-center gap-2 text-muted-foreground"><No /> No shared index, accounts or Telegram alerts: those are the hosted service</li>
                 <li className="flex items-center gap-2 text-muted-foreground"><ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-success" /> You need Docker and about 5 GB of disk, and you run the updates</li>

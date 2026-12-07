@@ -66,53 +66,6 @@ export async function pushToUser(userId: string, body: string, url: string, log:
   return results.filter(Boolean).length;
 }
 
-export async function countPushSubscribers(activeDays: number | null): Promise<number> {
-  const { rows } = await pool.query<{ n: number }>(
-    `SELECT COUNT(DISTINCT s.user_id)::int AS n
-     FROM push_subscriptions s
-     JOIN users u ON u.id = s.user_id
-     WHERE u.deleted_at IS NULL
-       AND ($1::int IS NULL OR EXISTS (SELECT 1 FROM sessions ss WHERE ss.user_id = u.id AND ss.last_seen_at > now() - make_interval(days => $1)))`,
-    [activeDays]
-  );
-  return rows[0]?.n ?? 0;
-}
-
-/** Sends an admin broadcast push notification to subscribed devices in the audience. Never throws. */
-export async function pushBroadcast(
-  opts: { id: string; title: string; body?: string; url?: string | null; activeDays?: number | null },
-  log?: FastifyBaseLogger
-): Promise<number> {
-  const keys = vapid();
-  if (!keys) return 0;
-  try {
-    const { rows } = await pool.query<{ id: string; user_id: string; endpoint: string; p256dh: string; auth: string }>(
-      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth
-       FROM push_subscriptions s
-       JOIN users u ON u.id = s.user_id
-       WHERE u.deleted_at IS NULL
-         AND ($1::int IS NULL OR EXISTS (SELECT 1 FROM sessions ss WHERE ss.user_id = u.id AND ss.last_seen_at > now() - make_interval(days => $1)))`,
-      [opts.activeDays ?? null]
-    );
-    if (!rows.length) return 0;
-    const payload = JSON.stringify({
-      title: opts.title,
-      body: opts.body || opts.title,
-      url: opts.url || '/',
-      tag: `broadcast-${opts.id}`,
-    });
-    let sent = 0;
-    for (let i = 0; i < rows.length; i += 10) {
-      const results = await Promise.all(rows.slice(i, i + 10).map((s) => sendToSubscription(s, payload, keys, log)));
-      sent += results.filter(Boolean).length;
-    }
-    return sent;
-  } catch (err) {
-    log?.warn({ err, broadcastId: opts.id }, 'Broadcast push failed');
-    return 0;
-  }
-}
-
 export async function pushRoutes(app: FastifyInstance) {
   app.get('/v1/push/key', async (_request, reply) => {
     reply.header('Cache-Control', 'public, max-age=3600');

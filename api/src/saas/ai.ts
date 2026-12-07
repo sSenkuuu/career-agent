@@ -813,12 +813,6 @@ export async function promotedRules(): Promise<Array<{ label: string; key: strin
   rulesMemo = { at: Date.now(), rules: rows };
   return rows;
 }
-/** Admin: the AI-resolved patterns with their evidence, promoted or not (most users first). */
-export async function ruleCandidates(limit = 100) {
-  const m = promoteMin();
-  const { rows } = await pool.query(`SELECT *, (seen >= $1 AND users >= $2) AS promoted FROM (${PROMOTED_SQL}) p ORDER BY users DESC, seen DESC LIMIT $3`, [m.seen, m.users, limit]);
-  return rows;
-}
 export const forgetPromotedRules = () => { rulesMemo = null; };
 
 /** The first AUTOFILL_OPTIONS options, short: enough to tell a yes/no from a country list, at a fraction of the tokens. */

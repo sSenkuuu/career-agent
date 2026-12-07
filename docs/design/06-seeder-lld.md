@@ -35,7 +35,7 @@ Chosen by `--tier` (`seeder/runner.py`; loader `load_all_providers`).
 | --- | --- | --- | --- |
 | `curated` | `providers.json` | 1,940 | worldwide since 2026-11-14; Amazon is sharded by country because its API stops at 10,000 offsets |
 | `enumerated` | `providers-enumerated.json` | 2,596 | mechanically found, with `skip_jd_fetch` on many entries |
-| `seeded` | `providers-seeded.json` | 58,261 | opt-in only, built by `seeder/scripts/emit_seeded.py` |
+| `seeded` | `providers-seeded.json` (private/mounted) | 58,252 | opt-in only, built by `seeder/scripts/emit_seeded.py`; stored in private `career-agent-infra` |
 | `all` | curated + enumerated | 4,536 | default |
 
 Government sources are 26 official Indian government, PSU and PSC providers (for example BARC, BEL, BHEL, BPCL, BPSC, Coal India, DRDO RAC, GAIL, HPCL, IOCL, Kerala PSC, NABARD, NCS, NHPC, NMDC, NTPC, ONGC, Power Grid, RBI, RPSC, SAIL, TNPSC, UKPSC, UPPSC, UPSC) with HTML fixtures, tests and the shared `_gov-expiry.mjs` helper; research notes are in `seeder/docs/gov-sources-research*.md`. Notice-style providers (Employment News, SSC, IBPS, SBI CRPD, CSIR) use cached PDF text extraction, so the image installs `poppler-utils`. A curated entry wins a company-name collision, and names are de-duplicated case-insensitively because sightings are tracked per company name.

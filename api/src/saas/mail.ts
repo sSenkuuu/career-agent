@@ -321,23 +321,6 @@ export async function runLifecycle(log: { warn: (o: object, m: string) => void }
 }
 export const runLifecycleLocked = (log: FastifyBaseLogger) => withRunLock(LIFECYCLE_LOCK, () => recordCron('welcome', () => runLifecycle(log)));
 
-/** The admin's "send me a test": real content, sample matches, sent to the admin's own address and not logged. */
-export async function sendTest(to: string, kind: string): Promise<boolean> {
-  const unsub = `${config.publicApiUrl}/v1/email/unsubscribe`;
-  const sample: Match[] = [
-    { id: '00000000-0000-0000-0000-000000000000', title: 'Senior Backend Engineer', company: 'Example Co', score: 88, logo: false },
-    { id: '00000000-0000-0000-0000-000000000001', title: 'Product Engineer', company: 'Sample Labs', score: 81 },
-  ];
-  const pass: PassInfo = { plan: 'pro', ends: new Date(Date.now() + 30 * 864e5), paid: false };
-  const c = kind === 'welcome' ? welcomeContent('Test', unsub)
-    : kind === 'pass' ? passContent('Test', pass, unsub)
-    : kind === 'expiry' ? expiryContent('Test', { ...pass, ends: new Date(Date.now() + 3 * 864e5) }, unsub)
-    : kind === 'winback_2' ? winbackContent(2, sample, unsub)
-    : kind === 'winback_plain' ? winbackContent(1, [], unsub)
-    : winbackContent(1, sample, unsub);
-  return (await brevo(to, { ...c, subject: `[test] ${c.subject}` }, unsub, 'test')) !== null;
-}
-
 // ---------------------------------------------------------------- admin broadcast as email
 
 /** An admin broadcast (Admin > Notifications "Also send as email") as mail: the title is the subject, the body the text, the link the button. */
@@ -351,13 +334,6 @@ export function broadcastContent(n: BroadcastMail, unsub: string): Content {
   const paras = n.body.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map((p) => esc(p).replace(/\n/g, '<br>'));
   return render(n.title, n.body.replace(/\s+/g, ' ').slice(0, 110), [{ h: n.title, p: paras, ...(n.link ? { button: ['Open', broadcastHref(n.link)] as [string, string] } : {}) }], unsub);
 }
-/** The owner's dry run: the real broadcast email to their own address, "[test]" in the subject, no email_log row. */
-export async function sendBroadcastTest(to: string, n: BroadcastMail): Promise<boolean> {
-  const unsub = `${config.publicApiUrl}/v1/email/unsubscribe`;
-  const c = broadcastContent(n, unsub);
-  return (await brevo(to, { ...c, subject: `[test] ${c.subject}` }, unsub, 'test')) !== null;
-}
-
 /** Everyone a broadcast reached in-app (user_notifications) who may also be mailed: the same audience, minus opt-outs, deleted and unverified. */
 const MAILABLE = `FROM user_notifications un JOIN users u ON u.id = un.user_id WHERE un.notification_id = $1 AND ${OK_USER}`;
 const NOT_MAILED = `NOT EXISTS (SELECT 1 FROM email_log l WHERE l.notification_id = un.notification_id AND l.user_id = un.user_id)`;
@@ -368,14 +344,6 @@ export async function broadcastMailPending(ids: string[]): Promise<Map<string, n
      WHERE un.notification_id = ANY($1::uuid[]) AND ${OK_USER} AND ${NOT_MAILED} GROUP BY 1`, [ids]);
   return new Map(rows.map((r) => [r.id as string, r.n as number]));
 }
-/** How many users a broadcast to this audience would also be mailed (the compose form's "N recipients after opt-outs"). */
-export async function countMailable(activeDays: number | null): Promise<{ users: number; mailable: number }> {
-  const { rows } = await pool.query(
-    `SELECT count(*) FILTER (WHERE u.deleted_at IS NULL)::int AS users, count(*) FILTER (WHERE ${OK_USER})::int AS mailable FROM users u
-     WHERE u.deleted_at IS NULL AND ($1::int IS NULL OR EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.last_seen_at > now() - make_interval(days => $1)))`, [activeDays]);
-  return rows[0];
-}
-
 // ponytail: fixed ceilings, not settings. BROADCAST_DAILY is the settings' own daily_cap maximum; BREVO_DAILY is Brevo's free plan (300/day), shared with
 // welcome / pass / win-back mail. Raise both together when the plan changes (or move them into app_settings 'email' if the owner wants to edit them).
 const BROADCAST_DAILY = 250, BREVO_DAILY = 300, BROADCAST_BATCH = 40, BROADCAST_GAP_MS = 250, BROADCAST_DAYS = 14;

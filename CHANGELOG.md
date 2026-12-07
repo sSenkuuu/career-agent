@@ -37,7 +37,7 @@ The first open-source release: the code that runs [careeragent.fyi](https://care
 
 ### Self-hosting
 - One `docker-compose.yml` runs the web app, API, crawler, Postgres (pgvector) and Redis on your own computer, from published multi-arch images (amd64, arm64). Building from source stays one flag away (`--build`).
-- First-run wizard: pick an AI (an API key, a local model, or an AI CLI subscription you already have), import your resume, choose company boards from a catalog of 1,600+, and run the first crawl.
+- First-run wizard: pick an AI (an API key, a local model, or an AI CLI subscription you already have), import your resume, choose company boards from a catalog of 4,500+, and run the first crawl.
 - `scripts/update.sh` updates to the newest release with a backup first; `scripts/backup.sh` and `scripts/restore.sh`.
 - Documentation at [careeragent.fyi/docs](https://careeragent.fyi/docs), from `docs/self-hosting/`.
 

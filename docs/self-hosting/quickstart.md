@@ -35,7 +35,7 @@ The app opens a setup wizard at `/setup`. Every step can be skipped; each one sa
 
 1. **AI**: pick a provider and press *Test*. See [AI options](ai-options.md). Without one, everything that is not AI (search, filters, the pipeline, autofill from your saved answers) still works.
 2. **Resume**: import a PDF, Word, text or LaTeX resume. It is stored in the `data` volume, encrypted.
-3. **Boards**: pick presets (India GCCs, Product and startups, IT services, BFSI, Remote-first and more) or search the catalog of more than 1,600 companies and their career sites.
+3. **Boards**: pick presets (India GCCs, Product and startups, IT services, BFSI, Remote-first and more) or search the catalog of more than 4,500 companies and their career sites.
 4. **First crawl**: watch it fetch the boards you picked. After that it runs on a schedule, every 12 hours by default (Settings → Self-host → Schedule; 0 means manual only). See [the crawler](crawler.md).
 
 ## What next

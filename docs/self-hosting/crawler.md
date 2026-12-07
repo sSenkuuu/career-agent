@@ -18,13 +18,13 @@ The `crawler` container fetches the public job listings of the boards you select
 
 ## Boards and schedule
 
-Pick boards in the setup wizard or in Settings → Self-host → Boards: presets (India GCCs, Product and startups, IT services, BFSI, Remote-first and more), or search the catalog of more than 1,600 companies.
+Pick boards in the setup wizard or in Settings → Self-host → Boards: presets (India GCCs, Product and startups, IT services, BFSI, Remote-first and more), or search the catalog of more than 4,500 companies.
 
 The crawl runs on a schedule, every 12 hours by default. Change it in Settings → Self-host → Schedule; `0` means manual only. You can start or stop a run by hand from Settings → Self-host → Crawling, which shows live progress while a run is going.
 
 ## The board catalog
 
-The catalog of boards (`seeder/providers.json`) ships in the image and is refreshed once a day from GitHub, so new companies and fixed adapters arrive without a rebuild. Set `CATALOG_URL=` (empty) in `.env` to use only the bundled catalog. See [configuration](configuration.md).
+The catalog of 4,500+ boards (`seeder/providers.json` and `seeder/providers-enumerated.json`) ships in the image, and curated updates (`seeder/providers.json`) are refreshed once a day from GitHub so new companies and fixed adapters arrive without a rebuild. Set `CATALOG_URL=` (empty) in `.env` to use only the bundled catalog. See [configuration](configuration.md).
 
 ## Run history and errors
 

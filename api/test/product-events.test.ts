@@ -6,11 +6,9 @@ import { pool } from '../src/db';
 import { flushEvents } from '../src/events';
 
 const json = { origin: 'http://localhost:5173', 'content-type': 'application/json' };
-const PROXY = 'proxy-secret-for-tests';
 
 beforeAll(async () => {
   process.env.ADMIN_EMAILS = 'owner@example.com';
-  process.env.ADMIN_PROXY_TOKEN = PROXY;
   await app.ready();
 });
 beforeEach(async () => { await pool.query('TRUNCATE users, product_events CASCADE'); });

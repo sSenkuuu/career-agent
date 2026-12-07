@@ -80,7 +80,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       {
         category: 'Self-hosting',
         items: [
-          'Single docker compose up stack (web app, API, crawler, Postgres with pgvector, and Redis) with a first-run setup wizard and 1,600+ cataloged company boards.',
+          'Single docker compose up stack (web app, API, crawler, Postgres with pgvector, and Redis) with a first-run setup wizard and 4,500+ cataloged company boards.',
           'Support for your own AI provider key, local models, or existing CLI subscriptions, plus update, backup, and restore scripts.',
         ],
       },
