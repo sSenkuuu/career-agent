@@ -1,16 +1,16 @@
 {
   "id": "eightfold",
-  "description": "Eightfold PCSX career sites (apply.careers.microsoft.com, careers.qualcomm.com, ...): /careers/job/<position id>. The SPA GETs /api/pcsx/position_details on its own host; the Eightfold domain comes from the providers.json entry's api (?domain=), and the API infers it when omitted. 404 'Position not found' is closed.",
+  "description": "Eightfold PCSX career sites (apply.careers.microsoft.com, careers.qualcomm.com, ...): /careers/job/<position id>. The SPA GETs /api/pcsx/position_details on its own host; the Eightfold domain comes from the providers.json entry's api (?domain=), and the API infers it when omitted. 404 'Position not found' is closed. Microsoft's providers.json entry is tagged provider "microsoft" (its listing side is a bespoke module), so the rule consults both provider tags for hosts and domain.",
   "match": {
     "url": ["^https://[^/?#]+/careers/job/(?<id>\\d+)/?(?:[?#]|$)"],
     "hosts": ["eightfold.ai"],
-    "hosts_from_providers": ["eightfold"],
+    "hosts_from_providers": ["eightfold", "microsoft"],
     "gate": "host_or_provider"
   },
   "vars": {
     "domain": {
       "provider_lookup": {
-        "provider": "eightfold",
+        "provider": ["eightfold", "microsoft"],
         "key_fields": ["api", "careers_url"],
         "value_field": "api",
         "value_param": "domain"
