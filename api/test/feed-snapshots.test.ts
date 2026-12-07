@@ -51,7 +51,11 @@ describe('feed snapshots', () => {
       const want = live[`${c}@${o}`];
       expect(ids(snap), `${c}@${o}`).toEqual(ids(want));
       expect(snap.jobs).toEqual(want.jobs); // every card field, group_size and group_locations too
-      expect({ ...snap, jobs: 0 }).toEqual({ ...want, jobs: 0 });
+      expect(snap.search_ms).toEqual(expect.any(Number));
+      expect(want.search_ms).toEqual(expect.any(Number));
+      expect(snap.search_ms).toBeGreaterThanOrEqual(0);
+      expect(want.search_ms).toBeGreaterThanOrEqual(0);
+      expect({ ...snap, jobs: 0, search_ms: 0 }).toEqual({ ...want, jobs: 0, search_ms: 0 });
     }
     expect(ids(live['country=IN@0']).length).toBe(20);
   });
