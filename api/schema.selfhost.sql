@@ -120,6 +120,7 @@ BEGIN
     RETURN NULL;
   END IF;
   DELETE FROM public.job_reports WHERE job_id = OLD.id;
+  DELETE FROM public.telegram_alerts WHERE job_id = OLD.id;
   DELETE FROM public.user_job_scores WHERE job_id = OLD.id;
   DELETE FROM public.user_rank_scores WHERE job_id = OLD.id;
   UPDATE public.documents SET job_id = NULL WHERE job_id = OLD.id;
@@ -709,7 +710,8 @@ CREATE TABLE public.jobs (
     apply_process text GENERATED ALWAYS AS ((structured_metadata ->> 'apply_process'::text)) STORED,
     source text GENERATED ALWAYS AS ((structured_metadata ->> 'source'::text)) STORED,
     source_url text GENERATED ALWAYS AS ((structured_metadata ->> 'source_url'::text)) STORED,
-    search_tsv tsvector
+    search_tsv tsvector,
+    first_seen_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
 )
 PARTITION BY LIST (region);
 
@@ -752,7 +754,8 @@ CREATE TABLE public.jobs_apac (
     apply_process text GENERATED ALWAYS AS ((structured_metadata ->> 'apply_process'::text)) STORED,
     source text GENERATED ALWAYS AS ((structured_metadata ->> 'source'::text)) STORED,
     source_url text GENERATED ALWAYS AS ((structured_metadata ->> 'source_url'::text)) STORED,
-    search_tsv tsvector
+    search_tsv tsvector,
+    first_seen_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
 )
 WITH (autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_scale_factor='0.05');
 
@@ -795,7 +798,8 @@ CREATE TABLE public.jobs_eu (
     apply_process text GENERATED ALWAYS AS ((structured_metadata ->> 'apply_process'::text)) STORED,
     source text GENERATED ALWAYS AS ((structured_metadata ->> 'source'::text)) STORED,
     source_url text GENERATED ALWAYS AS ((structured_metadata ->> 'source_url'::text)) STORED,
-    search_tsv tsvector
+    search_tsv tsvector,
+    first_seen_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
 )
 WITH (autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_scale_factor='0.05');
 
@@ -838,7 +842,8 @@ CREATE TABLE public.jobs_in (
     apply_process text GENERATED ALWAYS AS ((structured_metadata ->> 'apply_process'::text)) STORED,
     source text GENERATED ALWAYS AS ((structured_metadata ->> 'source'::text)) STORED,
     source_url text GENERATED ALWAYS AS ((structured_metadata ->> 'source_url'::text)) STORED,
-    search_tsv tsvector
+    search_tsv tsvector,
+    first_seen_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
 )
 WITH (autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_scale_factor='0.05');
 
@@ -881,7 +886,8 @@ CREATE TABLE public.jobs_other (
     apply_process text GENERATED ALWAYS AS ((structured_metadata ->> 'apply_process'::text)) STORED,
     source text GENERATED ALWAYS AS ((structured_metadata ->> 'source'::text)) STORED,
     source_url text GENERATED ALWAYS AS ((structured_metadata ->> 'source_url'::text)) STORED,
-    search_tsv tsvector
+    search_tsv tsvector,
+    first_seen_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
 )
 WITH (autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_scale_factor='0.05');
 
@@ -924,7 +930,8 @@ CREATE TABLE public.jobs_us (
     apply_process text GENERATED ALWAYS AS ((structured_metadata ->> 'apply_process'::text)) STORED,
     source text GENERATED ALWAYS AS ((structured_metadata ->> 'source'::text)) STORED,
     source_url text GENERATED ALWAYS AS ((structured_metadata ->> 'source_url'::text)) STORED,
-    search_tsv tsvector
+    search_tsv tsvector,
+    first_seen_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
 )
 WITH (autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_scale_factor='0.05');
 
@@ -1407,14 +1414,14 @@ INSERT INTO public.billing_prices VALUES ('pro', 'year', 'INR', 2990);
 INSERT INTO public.billing_prices VALUES ('pro', 'month', 'USD', 9);
 INSERT INTO public.billing_prices VALUES ('pro', 'year', 'USD', 90);
 
-INSERT INTO public.company_logo_overrides VALUES ('bajaj finserv', 'https://upload.wikimedia.org/wikipedia/commons/9/99/Bajaj_Finserv_Logo.svg', '2026-12-07 03:16:24.92933+00');
-INSERT INTO public.company_logo_overrides VALUES ('bajaj finserv limited', 'https://upload.wikimedia.org/wikipedia/commons/9/99/Bajaj_Finserv_Logo.svg', '2026-12-07 03:16:24.92933+00');
-INSERT INTO public.company_logo_overrides VALUES ('larsen & toubro', 'https://upload.wikimedia.org/wikipedia/commons/e/e5/L%26T.png', '2026-12-07 03:16:24.92933+00');
-INSERT INTO public.company_logo_overrides VALUES ('l&t', 'https://upload.wikimedia.org/wikipedia/commons/e/e5/L%26T.png', '2026-12-07 03:16:24.92933+00');
-INSERT INTO public.company_logo_overrides VALUES ('macy''s', 'https://upload.wikimedia.org/wikipedia/commons/a/a2/Macys_logo.svg', '2026-12-07 03:16:24.92933+00');
-INSERT INTO public.company_logo_overrides VALUES ('macys', 'https://upload.wikimedia.org/wikipedia/commons/a/a2/Macys_logo.svg', '2026-12-07 03:16:24.92933+00');
-INSERT INTO public.company_logo_overrides VALUES ('equitas', 'https://upload.wikimedia.org/wikipedia/commons/5/55/Equitas-logo.png', '2026-12-07 03:16:24.92933+00');
-INSERT INTO public.company_logo_overrides VALUES ('equitas small finance bank', 'https://upload.wikimedia.org/wikipedia/commons/5/55/Equitas-logo.png', '2026-12-07 03:16:24.92933+00');
+INSERT INTO public.company_logo_overrides VALUES ('bajaj finserv', 'https://upload.wikimedia.org/wikipedia/commons/9/99/Bajaj_Finserv_Logo.svg', '2026-12-07 06:14:15.405808+00');
+INSERT INTO public.company_logo_overrides VALUES ('bajaj finserv limited', 'https://upload.wikimedia.org/wikipedia/commons/9/99/Bajaj_Finserv_Logo.svg', '2026-12-07 06:14:15.405808+00');
+INSERT INTO public.company_logo_overrides VALUES ('larsen & toubro', 'https://upload.wikimedia.org/wikipedia/commons/e/e5/L%26T.png', '2026-12-07 06:14:15.405808+00');
+INSERT INTO public.company_logo_overrides VALUES ('l&t', 'https://upload.wikimedia.org/wikipedia/commons/e/e5/L%26T.png', '2026-12-07 06:14:15.405808+00');
+INSERT INTO public.company_logo_overrides VALUES ('macy''s', 'https://upload.wikimedia.org/wikipedia/commons/a/a2/Macys_logo.svg', '2026-12-07 06:14:15.405808+00');
+INSERT INTO public.company_logo_overrides VALUES ('macys', 'https://upload.wikimedia.org/wikipedia/commons/a/a2/Macys_logo.svg', '2026-12-07 06:14:15.405808+00');
+INSERT INTO public.company_logo_overrides VALUES ('equitas', 'https://upload.wikimedia.org/wikipedia/commons/5/55/Equitas-logo.png', '2026-12-07 06:14:15.405808+00');
+INSERT INTO public.company_logo_overrides VALUES ('equitas small finance bank', 'https://upload.wikimedia.org/wikipedia/commons/5/55/Equitas-logo.png', '2026-12-07 06:14:15.405808+00');
 
 INSERT INTO public.company_tier VALUES ('1 avantgarde gesellschaft für kommunikation mbh', 'service', 'consulting_services');
 INSERT INTO public.company_tier VALUES ('1-800-got-junk?', 'service', 'consulting_services');
@@ -11413,6 +11420,8 @@ CREATE INDEX idx_sessions_user ON public.sessions USING btree (user_id);
 CREATE INDEX idx_status_checks_at ON public.status_checks USING btree (at DESC);
 
 CREATE INDEX idx_subscriptions_user ON public.subscriptions USING btree (user_id, updated_at DESC);
+
+CREATE INDEX idx_telegram_alerts_job ON public.telegram_alerts USING btree (job_id);
 
 CREATE INDEX idx_telemetry_applied_at ON public.hiring_telemetry USING btree (applied_at DESC);
 

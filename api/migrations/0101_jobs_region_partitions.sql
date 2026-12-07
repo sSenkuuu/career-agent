@@ -87,8 +87,10 @@ BEGIN
 END $$;
 
 CREATE INDEX IF NOT EXISTS idx_user_job_scores_job ON user_job_scores(job_id);
+CREATE INDEX IF NOT EXISTS idx_telegram_alerts_job ON public.telegram_alerts(job_id);
 
--- 4. Convert unpartitioned public.jobs (relkind = 'r') into partitioned public.jobs (relkind = 'p').
+-- 4. Ensure first_seen_at exists and convert unpartitioned public.jobs (relkind = 'r') into partitioned public.jobs (relkind = 'p').
+ALTER TABLE public.jobs ADD COLUMN IF NOT EXISTS first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE oid = 'public.jobs'::regclass AND relkind = 'r') THEN
@@ -115,6 +117,7 @@ BEGIN
       posted_at TIMESTAMP WITH TIME ZONE,
       last_verified_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
       created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+      first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
       uploader_node_id UUID REFERENCES client_nodes(node_id) ON DELETE SET NULL,
       uploader_ip_hash VARCHAR(64),
       is_flagged BOOLEAN DEFAULT FALSE,
@@ -151,7 +154,7 @@ BEGIN
     INSERT INTO jobs_new (
       id, job_fingerprint, region, company, title, location, url, apply_url, ats_provider, external_job_id,
       workplace_type, country_code, employment_type, status, raw_description, cleaned_description, content_hash,
-      structured_metadata, verification_count, posted_at, last_verified_at, created_at, uploader_node_id,
+      structured_metadata, verification_count, posted_at, last_verified_at, created_at, first_seen_at, uploader_node_id,
       uploader_ip_hash, is_flagged, search_tsv, updated_at, core_title, job_category, seniority,
       yoe_min, yoe_max, skills, cities, group_id
     )
@@ -159,7 +162,7 @@ BEGIN
       id, job_fingerprint, public.job_region(country_code, location),
       company, title, location, url, apply_url, ats_provider, external_job_id,
       workplace_type, country_code, employment_type, status, raw_description, cleaned_description, content_hash,
-      structured_metadata, verification_count, posted_at, last_verified_at, created_at, uploader_node_id,
+      structured_metadata, verification_count, posted_at, last_verified_at, created_at, first_seen_at, uploader_node_id,
       uploader_ip_hash, is_flagged,
       CASE WHEN public.job_region(country_code, location) = 'IN' THEN search_tsv ELSE NULL END,
       updated_at, core_title, job_category, seniority,
@@ -276,6 +279,7 @@ BEGIN
     RETURN NULL;
   END IF;
   DELETE FROM public.job_reports WHERE job_id = OLD.id;
+  DELETE FROM public.telegram_alerts WHERE job_id = OLD.id;
   DELETE FROM public.user_job_scores WHERE job_id = OLD.id;
   DELETE FROM public.user_rank_scores WHERE job_id = OLD.id;
   UPDATE public.documents SET job_id = NULL WHERE job_id = OLD.id;
