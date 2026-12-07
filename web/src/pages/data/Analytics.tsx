@@ -6,6 +6,7 @@ import { Page, PageHeader } from '../../components/ui/page';
 import { Skeleton } from '../../components/ui/skeleton';
 import { CompaniesHiring } from '../Stats';
 import { Bars } from '../../components/Bars';
+import { ServiceUnavailable } from '../../components/ServiceUnavailable';
 import { fetchExplore } from '../../lib/statsApi';
 import { FACETS, countryName, facetParams, jobsLink, label, nf, toggleFilter, type Explore, type Facet } from '../../lib/stats';
 
@@ -40,15 +41,17 @@ export function Analytics() {
       <MarketTabs />
       <PageHeader title="Job market explorer" description="Open jobs by city, skill, category and more. Click a value to narrow the numbers." />
 
-      <div className="flex flex-wrap items-end gap-x-6 gap-y-2" aria-live="polite">
-        {loading ? <Skeleton className="h-14 w-56" /> : (
-          <p className="text-5xl font-semibold tabular-nums tracking-tight sm:text-6xl">{data?.total != null && !failed ? nf.format(data.total) : '—'}</p>
-        )}
-        <p className="pb-1 text-muted-foreground">{chips.length ? 'open jobs match' : 'open jobs'}</p>
-        {!!chips.length && !failed && <Link to={jobsLink(filters)} className="mb-1 ml-auto rounded-sm bg-primary px-3 py-2 text-sm font-medium text-primary-foreground max-lg:min-h-11">See these jobs</Link>}
-      </div>
+      {!failed && (
+        <div className="flex flex-wrap items-end gap-x-6 gap-y-2" aria-live="polite">
+          {loading ? <Skeleton className="h-14 w-56" /> : (
+            <p className="text-5xl font-semibold tabular-nums tracking-tight sm:text-6xl">{data?.total != null ? nf.format(data.total) : '—'}</p>
+          )}
+          <p className="pb-1 text-muted-foreground">{chips.length ? 'open jobs match' : 'open jobs'}</p>
+          {!!chips.length && <Link to={jobsLink(filters)} className="mb-1 ml-auto rounded-sm bg-primary px-3 py-2 text-sm font-medium text-primary-foreground max-lg:min-h-11">See these jobs</Link>}
+        </div>
+      )}
 
-      {!!chips.length && (
+      {!!chips.length && !failed && (
         <div className="mt-4 flex flex-wrap gap-2">
           {chips.map(({ f, v }) => (
             <button key={f + v} type="button" onClick={() => toggle(f, v)} aria-label={`Remove ${TITLES[f]} filter ${v}`} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-3 py-1 text-sm max-lg:min-h-11">
@@ -60,11 +63,20 @@ export function Analytics() {
       )}
 
       {failed && (
-        <div role="alert" className="mt-8 rounded-sm border border-border p-4 text-sm">
-          The numbers could not be loaded right now. <button type="button" onClick={() => setTries((n) => n + 1)} className="underline underline-offset-4">Try again</button>
-        </div>
+        <ServiceUnavailable
+          className="mt-8"
+          context="market data"
+          onRetry={() => { setData(null); setTries((n) => n + 1); }}
+        />
       )}
-      {degraded && <div role="status" className="mt-8 rounded-sm border border-border p-4 text-sm text-muted-foreground">Live counts are temporarily unavailable. Try again in a minute, or <Link to="/jobs" className="underline underline-offset-4">browse the jobs</Link>.</div>}
+      {degraded && (
+        <ServiceUnavailable
+          className="mt-8"
+          title="Live market counts are temporarily unavailable"
+          body="Our analytics index is refreshing or temporarily busy. You can try again in a moment, or go straight to the job feed."
+          onRetry={() => { setData(null); setTries((n) => n + 1); }}
+        />
+      )}
 
       {!failed && !degraded && (
         <div className="mt-8 grid gap-8 sm:grid-cols-2 xl:grid-cols-3">
@@ -83,7 +95,7 @@ export function Analytics() {
         </div>
       )}
 
-      {!chips.length && <section className="mt-10 max-w-xl"><CompaniesHiring /></section>}
+      {!failed && !chips.length && <section className="mt-10 max-w-xl"><CompaniesHiring /></section>}
     </Page>
   );
 }

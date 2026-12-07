@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Page, PageHeader } from '../../components/ui/page';
 import { Skeleton } from '../../components/ui/skeleton';
+import { ServiceUnavailable } from '../../components/ServiceUnavailable';
 import { fetchStatus } from '../../lib/statsApi';
 import type { SiteStatus, StatusBar, StatusState } from '../../lib/stats';
 
@@ -30,10 +31,13 @@ export function Status() {
     <Page>
       <PageHeader title="Status" description="How CareerAgent is doing right now, and over the last 24 hours." />
       {failed && (
-        <div role="alert" className="rounded-sm border border-border p-4 text-sm">
-          <p className="font-medium">Degraded: the API did not answer.</p>
-          <p className="mt-1 text-muted-foreground">Your browser could not reach it. <button type="button" onClick={() => setTries((n) => n + 1)} className="underline underline-offset-4">Check again</button></p>
-        </div>
+        <ServiceUnavailable
+          hideStatusLink
+          title="CareerAgent API is currently unreachable"
+          body="Your browser couldn't reach our backend servers right now, so live service metrics aren't available. Please check again in a moment."
+          onRetry={() => { setS(null); setTries((n) => n + 1); }}
+          retryLabel="Check again"
+        />
       )}
       {!failed && !s && <div role="status" aria-label="Loading" className="space-y-3"><Skeleton className="h-10 w-1/2" />{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-14" />)}</div>}
       {s && (

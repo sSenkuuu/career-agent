@@ -3,20 +3,22 @@ import { Link, Navigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { Page } from '../components/ui/page';
 import { Button } from '../components/ui/button';
+import { ServiceUnavailable } from '../components/ServiceUnavailable';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, saas } from '../lib/saas/client';
+import { friendlyApiErrorMessage, isBackendUnavailableError } from '../lib/serviceStatus';
 import { getHostedState, sendHostedToken } from '../lib/extensionBridge';
 import { InstallExtension } from '../components/InstallExtension';
 import { usePublicConfig } from '../lib/saas/hooks';
 
-type Step = 'working' | 'signin' | 'missing' | 'soon' | 'connected' | 'selfhost' | { error: string };
+type Step = 'working' | 'signin' | 'missing' | 'soon' | 'connected' | 'selfhost' | 'unavailable' | { error: string };
 
 /**
  * Opened by the extension's "Sign in": signs the user in if needed, mints POST /v1/auth/extension-token and hands
  * it to the extension (set_hosted_token).
  */
 export function ExtensionConnect() {
-  const { session, loading } = useAuth();
+  const { session, loading, apiUnavailable } = useAuth();
   const [step, setStep] = useState<Step>('working');
   const [attempt, setAttempt] = useState(0);
   const email = session?.user.email;
@@ -29,6 +31,7 @@ export function ExtensionConnect() {
     let live = true;
     const show = (s: Step) => live && setStep(s);
     (async () => {
+      if (apiUnavailable) return show('unavailable');
       const hosted = await getHostedState();
       if (!hosted) return show('missing');
       if (hosted.mode === 'selfhost') return show('selfhost');
@@ -37,10 +40,9 @@ export function ExtensionConnect() {
         token = await saas().extensionToken();
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) return show('signin');
-        // 404 is an API without the route. A fetch that never gets an answer is the same API refusing the credentialed
-        // request (its CORS predates cookies). ponytail: a real outage reads as "soon" too; tell them apart if it matters.
-        if (!(e instanceof ApiError) || e.status === 404) return show('soon');
-        return show({ error: e.message });
+        if (e instanceof ApiError && e.status === 404) return show('soon');
+        if (isBackendUnavailableError(e)) return show('unavailable');
+        return show({ error: friendlyApiErrorMessage(e, 'Could not connect the extension. Try again.') });
       }
       try {
         show((await sendHostedToken(token, email)) ? 'connected' : 'selfhost');
@@ -49,7 +51,7 @@ export function ExtensionConnect() {
       }
     })();
     return () => { live = false; };
-  }, [loading, configSettled, email, attempt]);
+  }, [loading, configSettled, apiUnavailable, email, attempt]);
 
   if (step === 'signin') return <Navigate to="/signin?next=%2Fextension%2Fconnect" replace />;
 
@@ -57,7 +59,7 @@ export function ExtensionConnect() {
     <Button variant="primary" onClick={() => { setStep('working'); setAttempt((n) => n + 1); }}>Try again</Button>
   );
   const view: { title: string; body: React.ReactNode; actions?: React.ReactNode } | null =
-    step === 'working' ? null
+    step === 'working' || step === 'unavailable' ? null
     : step === 'missing' ? {
         title: 'The extension is not installed',
         body: attempt > 0 ? "Still not detected. Install it from the Chrome Web Store, reload this page, then try again." : 'Install the CareerAgent extension in this browser, then come back to this page.',
@@ -87,20 +89,29 @@ export function ExtensionConnect() {
 
   return (
     <Page>
-      <div className="mx-auto w-full max-w-sm sm:pt-6" aria-live="polite">
-        {view ? (
-          <div role={typeof step === 'object' ? 'alert' : undefined}>
-            <h1 className="text-3xl font-semibold tracking-tight text-foreground">{view.title}</h1>
-            <p className="mt-2 text-base text-muted-foreground">{view.body}</p>
-            {view.actions && <div className="mt-6 flex flex-wrap gap-3">{view.actions}</div>}
-          </div>
-        ) : (
-          <p role="status" className="flex items-center gap-2 text-base text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Connecting the extension…
-          </p>
-        )}
-      </div>
+      {step === 'unavailable' ? (
+        <div className="py-6 sm:pt-8">
+          <ServiceUnavailable
+            context="extension sign-in"
+            onRetry={() => { setStep('working'); setAttempt((n) => n + 1); }}
+          />
+        </div>
+      ) : (
+        <div className="mx-auto w-full max-w-sm sm:pt-6" aria-live="polite">
+          {view ? (
+            <div role={typeof step === 'object' ? 'alert' : undefined}>
+              <h1 className="text-3xl font-semibold tracking-tight text-foreground">{view.title}</h1>
+              <p className="mt-2 text-base text-muted-foreground">{view.body}</p>
+              {view.actions && <div className="mt-6 flex flex-wrap gap-3">{view.actions}</div>}
+            </div>
+          ) : (
+            <p role="status" className="flex items-center gap-2 text-base text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Connecting the extension…
+            </p>
+          )}
+        </div>
+      )}
     </Page>
   );
 }

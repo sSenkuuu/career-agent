@@ -2,7 +2,9 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Turnstile } from '@marsidev/react-turnstile';
 import { Button } from './ui/button';
+import { ServiceUnavailable } from './ServiceUnavailable';
 import { botCheck, exchangeTurnstile, type BotCheckWaiting } from '../lib/api';
+import { isBackendUnavailableError } from '../lib/serviceStatus';
 
 // Local runs set VITE_TURNSTILE_SITE_KEY to Cloudflare's always-pass test key (1x00000000000000000000AA): the real key only
 // works on careeragent.fyi.
@@ -49,25 +51,39 @@ export function Verify() {
 
 function Card({ waiting, onCancel }: { waiting: BotCheckWaiting; onCancel: () => void }) {
   const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<'turnstile' | 'api' | false>(false);
 
   useEffect(() => {
     if (failed) return;
-    const t = setTimeout(() => setFailed(true), TIMEOUT_MS);
+    const t = setTimeout(() => setFailed('turnstile'), TIMEOUT_MS);
     return () => clearTimeout(t);
   }, [failed, attempt]);
 
   const onToken = async (token: string) => {
     try {
       waiting.resolve(await exchangeTurnstile(token));
-    } catch {
-      setFailed(true);
+    } catch (e) {
+      setFailed(isBackendUnavailableError(e) ? 'api' : 'turnstile');
     }
   };
   const retry = () => {
     setFailed(false);
     setAttempt((a) => a + 1);
   };
+
+  if (failed === 'api') {
+    return (
+      <ServiceUnavailable
+        compact
+        onRetry={retry}
+        extraAction={
+          <Button size="sm" onClick={() => { waiting.reject(new Error('The CareerAgent API is temporarily unavailable.')); onCancel(); }}>
+            Not now
+          </Button>
+        }
+      />
+    );
+  }
 
   return (
     <section
@@ -91,8 +107,8 @@ function Card({ waiting, onCancel }: { waiting: BotCheckWaiting; onCancel: () =>
             key={attempt}
             siteKey={SITE_KEY}
             onSuccess={(t) => void onToken(t)}
-            onError={() => setFailed(true)}
-            onExpire={() => setFailed(true)}
+            onError={() => setFailed('turnstile')}
+            onExpire={() => setFailed('turnstile')}
             options={{ theme: 'auto', size: 'normal', appearance: 'always' }}
           />
         </div>

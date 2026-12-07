@@ -387,14 +387,23 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
   // A FormData body sets its own multipart content type. Every other POST/PUT/DELETE says JSON even with no body: the
   // API's CSRF check answers 415 without it (a sign-out that silently never happened). GETs skip it, to skip a preflight.
   const json = !(init.body instanceof FormData) && (init.body !== undefined || (init.method ?? 'GET') !== 'GET');
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    credentials: 'include',
-    headers: { ...(json ? { 'content-type': 'application/json' } : {}), ...(init.headers || {}) },
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      credentials: 'include',
+      headers: { ...(json ? { 'content-type': 'application/json' } : {}), ...(init.headers || {}) },
+    });
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') throw e;
+    throw new ApiError(0, 'Unable to reach the CareerAgent API right now. Please try again in a moment.', { code: 'network_error' });
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, body?.error || `Request failed (${res.status})`, body && typeof body === 'object' ? body : {});
+    const fallback = res.status >= 500
+      ? 'The CareerAgent API is temporarily unavailable. Please try again in a moment.'
+      : `Request failed (${res.status})`;
+    throw new ApiError(res.status, body?.error || fallback, body && typeof body === 'object' ? body : {});
   }
   return res;
 }

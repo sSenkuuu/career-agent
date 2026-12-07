@@ -9,11 +9,16 @@ import type { Allowance, Feature, PlanId, Session } from '../lib/saas/types';
 import { allowanceLeft } from '../lib/saas/limits';
 import { SELFHOST } from '../lib/mode';
 import { isAuthError, selfhost } from '../lib/selfhost';
+import { isBackendUnavailableError } from '../lib/serviceStatus';
+
+const SESSION_CHECK_TIMEOUT_MS = 8_000;
 
 interface AuthState {
   session: Session | null;
   /** True until the first session check finishes. */
   loading: boolean;
+  /** True when the session check failed due to a network error, timeout, or 5xx response. */
+  apiUnavailable: boolean;
   refresh: () => Promise<void>;
   setSession: (s: Session | null) => void;
   signOut: () => Promise<void>;
@@ -77,20 +82,46 @@ export const wasSignedIn = () => { try { return localStorage.getItem(SIGNED_IN_H
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [apiUnavailable, setApiUnavailable] = useState(false);
 
   const [locked, setLocked] = useState(false);
 
   const refresh = useCallback(async () => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      // Self-hosted: one local user. The login cookie comes first, then the ordinary session read.
-      if (SELFHOST) await selfhost().login();
-      setLocked(false);
-      setSession(await saas().getSession());
-    } catch (e) { if (SELFHOST && isAuthError(e)) setLocked(true); setSession(null); } finally { setLoading(false); }
+      const checkSession = async () => {
+        // Self-hosted: one local user. The login cookie comes first, then the ordinary session read.
+        if (SELFHOST) await selfhost().login();
+        setLocked(false);
+        return await saas().getSession();
+      };
+      const next = await Promise.race([
+        checkSession(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new ApiError(0, 'The CareerAgent API timed out.', { code: 'network_error' })), SESSION_CHECK_TIMEOUT_MS);
+        }),
+      ]);
+      setApiUnavailable(false);
+      setSession(next);
+    } catch (e) {
+      if (SELFHOST && isAuthError(e)) {
+        setLocked(true);
+        setApiUnavailable(false);
+      } else if (isBackendUnavailableError(e)) {
+        setApiUnavailable(true);
+      } else {
+        setApiUnavailable(false);
+      }
+      setSession(null);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+      setLoading(false);
+    }
   }, []);
   const unlock = useCallback(async (password: string) => {
     await selfhost().login(password);
     setLocked(false);
+    setApiUnavailable(false);
     setSession(await saas().getSession());
   }, []);
   const signOut = useCallback(async () => {
@@ -107,7 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userId = session?.user.id;
   const email = session?.user.email;
   useEffect(() => {
-    if (loading) return;
+    if (loading || apiUnavailable) return;
     void loadAccount(userId ?? null, email).then(() => { if (userId) void pullServerProfile(); });
     if (!userId || !email || SELFHOST) return;
     void renewExtensionToken(email);
@@ -115,7 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', onVisible);
     const timer = setInterval(() => void renewExtensionToken(email), 30 * 60_000);
     return () => { document.removeEventListener('visibilitychange', onVisible); clearInterval(timer); };
-  }, [userId, email, loading]);
+  }, [userId, email, loading, apiUnavailable]);
 
   const toast = useToast();
   // An owner pass link (/r/<code>) opened before signing in, where sign-in landed somewhere else (OAuth, email): redeem once,
@@ -132,7 +163,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { knownPlan = session?.subscription.plan ?? 'free'; }, [session]);
   // A hint for the next page load, read before the session answers: '/' then waits instead of flashing the landing page.
-  useEffect(() => { if (!loading) try { if (session) localStorage.setItem(SIGNED_IN_HINT, '1'); else localStorage.removeItem(SIGNED_IN_HINT); } catch { /* storage blocked */ } }, [session, loading]);
+  // Preserved if the API is temporarily down so a brief outage doesn't drop the hint.
+  useEffect(() => { if (!loading && !apiUnavailable) try { if (session) localStorage.setItem(SIGNED_IN_HINT, '1'); else localStorage.removeItem(SIGNED_IN_HINT); } catch { /* storage blocked */ } }, [session, loading, apiUnavailable]);
 
   useEffect(() => onSyncError((message) => toast(message, 'error')), [toast]);
 
@@ -145,7 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(CREDITS_EVENT, onCredits);
   }, []);
 
-  const value = useMemo(() => ({ session, loading, refresh, setSession, signOut, locked, unlock }), [session, loading, refresh, signOut, locked, unlock]);
+  const value = useMemo(() => ({ session, loading, apiUnavailable, refresh, setSession, signOut, locked, unlock }), [session, loading, apiUnavailable, refresh, signOut, locked, unlock]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

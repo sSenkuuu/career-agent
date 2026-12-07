@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import useSWR from 'swr';
 import { Page } from '../components/ui/page';
 import { Skeleton } from '../components/ui/skeleton';
+import { ServiceUnavailable } from '../components/ServiceUnavailable';
 import { API_BASE_URL, ApiError } from '../lib/api';
 import { useDocumentMeta } from '../lib/docMeta';
 import { CATEGORIES } from '../lib/searchFilters';
@@ -19,14 +20,25 @@ const enc = encodeURIComponent;
 
 /** Public endpoints: no session JWT, so no bot check before the numbers show. */
 const get = async (url: string) => {
-  const res = await fetch(API_BASE_URL + url);
+  let res: Response;
+  try {
+    res = await fetch(API_BASE_URL + url);
+  } catch {
+    throw new ApiError(0, null, false, 'Unable to reach the CareerAgent API right now. Please try again in a moment.', 'network_error');
+  }
   if (!res.ok) throw new ApiError(res.status, null, false, '');
   return res.json();
 };
 
 function useStat<T>(path: string) {
-  const { data, error } = useSWR<T>(`/v1/stats/${path}`, get, { revalidateOnFocus: false, shouldRetryOnError: false });
-  return { data, notFound: error instanceof ApiError && error.status === 404, failed: !!error && !(error instanceof ApiError && error.status === 404) };
+  const { data, error, isValidating, mutate } = useSWR<T>(`/v1/stats/${path}`, get, { revalidateOnFocus: false, shouldRetryOnError: false });
+  return {
+    data,
+    notFound: error instanceof ApiError && error.status === 404,
+    failed: !!error && !(error instanceof ApiError && error.status === 404),
+    retrying: isValidating,
+    retry: () => void mutate(),
+  };
 }
 
 /** Horizontal bars; each row links where `href` says. Widths are relative to the largest count. */
@@ -59,6 +71,8 @@ function Shell({
   search,
   loading,
   failed,
+  retrying,
+  onRetry,
   children,
   about,
   aboutSource,
@@ -70,6 +84,8 @@ function Shell({
   search?: string;
   loading: boolean;
   failed: boolean;
+  retrying?: boolean;
+  onRetry?: () => void;
   children?: React.ReactNode;
   about?: string;
   aboutSource?: string;
@@ -81,7 +97,7 @@ function Shell({
       {loading ? <Skeleton className="h-9 w-2/3 max-w-md" /> : <h1 className="text-3xl font-semibold tracking-tight text-foreground">{h1}</h1>}
       {jobs != null && <p className="mt-3 text-base text-muted-foreground">{n(jobs)} open {sub ?? 'jobs'}.{search && <> <Link to={search} className="font-medium text-primary-text underline underline-offset-4">Browse them</Link></>}</p>}
       {loading && <Skeleton className="mt-3 h-5 w-64" />}
-      {failed && <p className="mt-4 text-sm text-muted-foreground">The numbers could not load right now. <Link to="/jobs" className="underline underline-offset-4">Browse jobs</Link> instead.</p>}
+      {failed && <ServiceUnavailable className="mt-8" context="these statistics" onRetry={onRetry} retrying={retrying} />}
       {showAboutSkeleton && loading && (
         <div className="mt-6 rounded-lg border border-border/60 bg-card p-4 sm:p-5" aria-hidden="true">
           <Skeleton className="mb-2.5 h-3.5 w-16" />
@@ -89,7 +105,7 @@ function Shell({
           <Skeleton className="h-4 w-4/5" />
         </div>
       )}
-      {!loading && about && (
+      {!loading && !failed && about && (
         <section aria-labelledby="about-heading" className="mt-6 rounded-lg border border-border/60 bg-card p-4 sm:p-5">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 id="about-heading" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">About</h2>
@@ -102,7 +118,7 @@ function Shell({
           <p className="text-sm font-normal leading-relaxed text-foreground/90">{about}</p>
         </section>
       )}
-      <div className="mt-8 grid gap-8 md:grid-cols-2 xl:grid-cols-3">{children}</div>
+      {!failed && <div className="mt-8 grid gap-8 md:grid-cols-2 xl:grid-cols-3">{children}</div>}
     </Page>
   );
 }
@@ -122,7 +138,7 @@ interface Company {
 
 export function CompanyPage() {
   const { slug = '' } = useParams();
-  const { data: d, notFound, failed } = useStat<Company>(`companies/${enc(slug)}`);
+  const { data: d, notFound, failed, retrying, retry } = useStat<Company>(`companies/${enc(slug)}`);
   useDocumentMeta(
     d ? `${d.name} jobs and hiring: ${n(d.jobs)} open jobs | CareerAgent` : null,
     d
@@ -130,7 +146,10 @@ export function CompanyPage() {
       : null
   );
   if (notFound) return <NotFound />;
-  const co = d?.name ?? '';
+  const fallbackName = slug
+    ? slug.split('-').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+    : 'Company';
+  const co = d?.name ?? fallbackName;
   return (
     <Shell
       h1={`${co} jobs`}
@@ -139,6 +158,8 @@ export function CompanyPage() {
       search={d && jobsHref({ company: d.name })}
       loading={!d && !failed}
       failed={failed}
+      retrying={retrying}
+      onRetry={retry}
       about={d?.about}
       aboutSource={d?.about_source}
       showAboutSkeleton={true}
@@ -171,13 +192,13 @@ export function CompaniesHiring() {
 interface Skill { skill: string; jobs: number; related_skills: KC[]; top_companies: KC[]; top_cities: KC[]; by_seniority: KC[] }
 export function SkillPage() {
   const { skill = '' } = useParams();
-  const { data: d, notFound, failed } = useStat<Skill>(`skills/${enc(skill)}`);
+  const { data: d, notFound, failed, retrying, retry } = useStat<Skill>(`skills/${enc(skill)}`);
   useDocumentMeta(d ? `${skillName(d.skill)} jobs: ${n(d.jobs)} open jobs | CareerAgent` : null, d ? `${n(d.jobs)} open ${skillName(d.skill)} jobs. Top hiring companies: ${d.top_companies.slice(0, 3).map((s) => s.key).join(', ')}. Related skills: ${d.related_skills.slice(0, 3).map((s) => s.key).join(', ')}.` : null);
   if (notFound) return <NotFound />;
   const s = d?.skill ?? skill;
   const nm = skillName(s);
   return (
-    <Shell h1={`${nm} jobs`} jobs={d?.jobs} sub={`${nm} roles`} search={jobsHref({ skills: s })} loading={!d && !failed} failed={failed}>
+    <Shell h1={`${nm} jobs`} jobs={d?.jobs} sub={`${nm} roles`} search={jobsHref({ skills: s })} loading={!d && !failed} failed={failed} retrying={retrying} onRetry={retry}>
       <Bars title="Top companies" rows={d?.top_companies} href={(k) => `/companies/${enc(k.toLowerCase().replace(/[^a-z0-9]+/g, '-'))}`} />
       <Bars title="Top cities" rows={d?.top_cities} href={(k) => jobsHref({ skills: s, location: k })} />
       <Bars title="Related skills" rows={d?.related_skills} href={(k) => `/skills/${enc(k)}`} fmt={skillName} />
@@ -189,13 +210,13 @@ export function SkillPage() {
 const rowCls = 'flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 export function SkillsIndex() {
-  const { data, failed } = useStat<{ skill: string; jobs: number }[]>('skills');
+  const { data, failed, retrying, retry } = useStat<{ skill: string; jobs: number }[]>('skills');
   const [q, setQ] = useState('');
   useDocumentMeta('Skills in demand | CareerAgent', 'The skills named in the most open job postings, with the companies and cities hiring for each.');
   const needle = q.trim().toLowerCase();
   const shown = data?.filter((r) => !needle || r.skill.toLowerCase().includes(needle) || skillName(r.skill).toLowerCase().includes(needle));
   return (
-    <Shell h1="Skills in demand" loading={!data && !failed} failed={failed}>
+    <Shell h1="Skills in demand" loading={!data && !failed} failed={failed} retrying={retrying} onRetry={retry}>
       <Bars title="Most requested" rows={data?.slice(0, 10).map((r) => ({ key: r.skill, count: r.jobs }))} href={(k) => `/skills/${enc(k)}`} fmt={skillName} />
       <section className="min-w-0 md:col-span-1 xl:col-span-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -221,13 +242,13 @@ export function SkillsIndex() {
 interface Sector { category: string; jobs: number; top_skills: KC[]; top_roles: KC[]; top_companies: KC[]; top_cities: KC[] }
 export function InsightPage() {
   const { category = '' } = useParams();
-  const { data: d, notFound, failed } = useStat<Sector>(`sectors/${enc(category)}`);
+  const { data: d, notFound, failed, retrying, retry } = useStat<Sector>(`sectors/${enc(category)}`);
   const c = label(d?.category ?? category);
   useDocumentMeta(d ? `${c} jobs: skills, roles and companies hiring | CareerAgent` : null, d ? `${n(d.jobs)} open ${c} jobs. Top skills: ${d.top_skills.slice(0, 4).map((s) => s.key).join(', ')}.` : null);
   if (notFound) return <NotFound />;
   const q = { job_category: d?.category ?? category };
   return (
-    <Shell h1={`${c} jobs`} jobs={d?.jobs} sub={`${c} roles`} search={jobsHref(q)} loading={!d && !failed} failed={failed}>
+    <Shell h1={`${c} jobs`} jobs={d?.jobs} sub={`${c} roles`} search={jobsHref(q)} loading={!d && !failed} failed={failed} retrying={retrying} onRetry={retry}>
       <Bars title="Top skills" rows={d?.top_skills} href={(k) => `/skills/${enc(k)}`} fmt={skillName} />
       <Bars title="Top roles" rows={d?.top_roles} href={(k) => jobsHref({ ...q, q: k })} />
       <Bars title="Top companies" rows={d?.top_companies} href={(k) => `/companies/${enc(k.toLowerCase().replace(/[^a-z0-9]+/g, '-'))}`} />
@@ -237,18 +258,20 @@ export function InsightPage() {
 }
 
 export function InsightsIndex() {
-  const { data, failed } = useStat<{ by_category?: { key: string; count: number }[] }>('overview');
+  const { data, failed, retrying, retry } = useStat<{ by_category?: { key: string; count: number }[] }>('overview');
   const loading = !data && !failed;
   useDocumentMeta('Job market insights by category | CareerAgent', 'Skills, roles, companies and cities for each job category.');
   return (
     <Page width="wide">
       <MarketTabs />
       <h1 className="text-3xl font-semibold tracking-tight text-foreground">Insights by category</h1>
-      {failed && <p className="mt-4 text-sm text-muted-foreground">The numbers could not load right now. <Link to="/jobs" className="underline underline-offset-4">Browse jobs</Link> instead.</p>}
-      <ul className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        {loading && Array.from({ length: 9 }, (_, i) => <li key={i}><Skeleton className="h-12 w-full" /></li>)}
-        {(data?.by_category ?? []).map(({ key, count }) => <li key={key}><Link to={`/insights/${enc(key)}`} className="block rounded-md border border-border bg-card px-4 py-3 text-foreground hover:bg-muted">{label(key)} <span className="text-muted-foreground">({count.toLocaleString('en-IN')})</span></Link></li>)}
-      </ul>
+      {failed && <ServiceUnavailable className="mt-8" context="category insights" onRetry={retry} retrying={retrying} />}
+      {!failed && (
+        <ul className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {loading && Array.from({ length: 9 }, (_, i) => <li key={i}><Skeleton className="h-12 w-full" /></li>)}
+          {(data?.by_category ?? []).map(({ key, count }) => <li key={key}><Link to={`/insights/${enc(key)}`} className="block rounded-md border border-border bg-card px-4 py-3 text-foreground hover:bg-muted">{label(key)} <span className="text-muted-foreground">({count.toLocaleString('en-IN')})</span></Link></li>)}
+        </ul>
+      )}
     </Page>
   );
 }

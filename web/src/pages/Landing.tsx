@@ -121,7 +121,7 @@ function ProductPreview({ totals }: { totals?: { active_jobs: number; companies:
 }
 
 /** The hero: resume upload CTA, one search box, and quick-search chips (India and its cities first, then other countries). */
-function Hero({ data, totals }: { data?: Overview; totals?: { active_jobs: number; companies: number } }) {
+function Hero({ data, totals, overviewFailed }: { data?: Overview; totals?: { active_jobs: number; companies: number }; overviewFailed?: boolean }) {
   const navigate = useNavigate();
   const { stars, count } = useStarCount();
   const [q, setQ] = useState('');
@@ -233,6 +233,17 @@ function Hero({ data, totals }: { data?: Overview; totals?: { active_jobs: numbe
               </Link>
             ))}
           </>
+        ) : overviewFailed ? (
+          <>
+            <Link to="/jobs?country=IN" className={chip}>India</Link>
+            <Link to="/jobs?cities=Bengaluru" className={chip}>Bengaluru</Link>
+            <Link to="/jobs?cities=Hyderabad" className={chip}>Hyderabad</Link>
+            <Link to="/jobs?cities=Mumbai" className={chip}>Mumbai</Link>
+            <Link to="/jobs?workplace_type=remote" className={chip}>Remote</Link>
+            <Link to="/jobs?country=US" className={chip}>United States</Link>
+            <Link to="/jobs?q=engineering" className={chip}>Engineering</Link>
+            <Link to="/jobs?q=product" className={chip}>Product</Link>
+          </>
         ) : (
           <>
             <Link to="/jobs?workplace_type=remote" className={chip}>Remote</Link>
@@ -278,8 +289,9 @@ function DataStrip() {
 }
 
 /** The catalogue today, from the hourly stats snapshot. Reserves space with a skeleton until it loads. */
-function Catalogue({ data }: { data?: Overview }) {
+function Catalogue({ data, overviewFailed }: { data?: Overview; overviewFailed?: boolean }) {
   const n = (v: number) => v.toLocaleString('en-IN');
+  const staticMode = !data?.jobs && Boolean(overviewFailed);
   const stats: [string, string][] = data?.jobs
     ? [
         [n(data.jobs), 'open jobs'],
@@ -288,6 +300,8 @@ function Catalogue({ data }: { data?: Overview }) {
         ...(data.added_24h ? [[`+${n(data.added_24h)}`, 'added in 24 hours'] as [string, string]] : []),
         ...(data.closed_24h ? [[`-${n(data.closed_24h)}`, 'closed in 24 hours'] as [string, string]] : []),
       ]
+    : staticMode
+    ? [['Direct ATS', 'company career sites'], ['Worldwide', 'remote roles included'], ['Open source', 'hosted or self-hosted']]
     : [['0,000,000', 'open jobs'], ['00,000', 'companies'], ['00', 'job platforms']];
   return (
     <section aria-label="Live totals" className={cn('mx-auto mt-14 min-h-[110px]', stats.length === 5 ? 'max-w-[980px]' : 'max-w-[820px]')}>
@@ -295,7 +309,7 @@ function Catalogue({ data }: { data?: Overview }) {
         {stats.map(([v, label]) => (
           <div key={label} className={cn('flex flex-col-reverse bg-card px-3 py-5 text-center sm:py-6', stats.length === 5 && 'last:col-span-2 sm:last:col-span-1')}>
             <dt className="mt-1 text-xs text-muted-foreground sm:text-sm">{label}</dt>
-            <dd className={cn("whitespace-nowrap text-2xl font-medium tabular-nums tracking-tight text-foreground sm:text-3xl", stats.length === 5 ? "lg:text-3xl" : "lg:text-4xl", !data?.jobs && "motion-safe:animate-pulse text-transparent rounded-sm bg-muted")}>{v}</dd>
+            <dd className={cn("whitespace-nowrap text-2xl font-medium tabular-nums tracking-tight text-foreground sm:text-3xl", stats.length === 5 ? "lg:text-3xl" : "lg:text-4xl", !data?.jobs && !staticMode && "motion-safe:animate-pulse text-transparent rounded-sm bg-muted")}>{v}</dd>
           </div>
         ))}
       </dl>
@@ -463,17 +477,18 @@ function InviteBanner() {
 export function Landing() {
   const { session } = useAuth();
   // One source for every number on the page: the stats snapshot (the last one seen shows first, then the live one). No number is written in code, and nothing here needs the bot check.
-  const { data: overview } = useOverview(60_000);
+  const { data: overview, error: overviewError } = useOverview(60_000);
   const totals = overview?.jobs ? { active_jobs: overview.jobs, companies: overview.companies } : undefined;
+  const overviewFailed = Boolean(overviewError) && !overview;
   if (session) return <Navigate to="/jobs" replace />;
 
   return (
     <Page width="full" className="pt-3 sm:pt-4">
       <InviteBanner />
       <div>
-        <Hero data={overview} totals={totals} />
+        <Hero data={overview} totals={totals} overviewFailed={overviewFailed} />
         <DataStrip />
-        <Catalogue data={overview} />
+        <Catalogue data={overview} overviewFailed={overviewFailed} />
       </div>
 
       <Band id="open-source" title="Use the cloud, or run it yourself." intro="CareerAgent is open source: the API, web app, crawler and extension are all public. Pick the hosted site and skip the setup, or run the same code on your own computer. Your export from either one is yours to keep.">

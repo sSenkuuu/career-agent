@@ -324,7 +324,7 @@ export function ReadingPane({ job, onBack , evaluation, forYou, estimate, chosen
         </div>
 
         {/* The pane flexes with the screen; the posting keeps one 820px column (the description stops at 72ch, see .reading), with the AI column beside it at 2xl. */}
-        <div key={current.id} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-8 sm:px-8 [&>*]:max-w-[820px] 2xl:grid 2xl:grid-cols-[minmax(0,820px)_360px] 2xl:[grid-template-rows:auto_auto_auto_auto_1fr] 2xl:content-start 2xl:justify-center 2xl:gap-x-10">
+        <div key={current.id} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 pb-20 sm:px-8 sm:py-8 lg:pb-8 [&>*]:max-w-[820px] 2xl:grid 2xl:grid-cols-[minmax(0,820px)_360px] 2xl:[grid-template-rows:auto_auto_auto_auto_1fr] 2xl:content-start 2xl:justify-center 2xl:gap-x-10">
           <header className="flex items-start gap-4">
             <CompanyLogo name={current.company} className="size-12 shrink-0 rounded-md border border-border" />
             <div className="min-w-0 flex-1">

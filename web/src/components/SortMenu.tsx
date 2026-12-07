@@ -48,7 +48,7 @@ export function SortMenu({
         <span>Sort: {currentLabel}</span>
       </button>
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-56 rounded-md border border-border bg-popover p-1 text-sm shadow-lg">
+        <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-56 max-w-[calc(100vw-2.5rem)] rounded-md border border-border bg-popover p-1 text-sm shadow-lg">
           {options.map((o) => {
             if (o.key === 'best' && disableBest) {
               return (

@@ -69,9 +69,9 @@ const Changelog = lazy(() => import('./pages/Changelog').then((m) => ({ default:
 /** /matches/:id was For you's copy of /jobs/:id. */
 /** Signed in: straight to Jobs, without first showing the landing placeholder while its code loads. */
 function HostedRoot() {
-  const { session, loading } = useAuth();
+  const { session, loading, apiUnavailable } = useAuth();
   if (session) return <Navigate to="/jobs" replace />;
-  if (loading && wasSignedIn()) return null;
+  if (loading && wasSignedIn() && !apiUnavailable) return null;
   return <Suspense fallback={<LandingFallback />}><Landing /></Suspense>;
 }
 const Root = SELFHOST ? SelfhostRoot : HostedRoot;

@@ -1,29 +1,48 @@
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle, LogIn } from 'lucide-react';
+import { LogIn } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { hasBrowserCopy, refreshAccount, useAccountStatus } from '../../lib/profileStorage';
 import { Button } from '../ui/button';
+import { Page } from '../ui/page';
 import { PageSkeleton } from '../ui/skeleton';
 import { EmptyState } from '../ui/empty-state';
+import { ServiceUnavailable } from '../ServiceUnavailable';
 
 /**
  * Personal pages (profile, pipeline, drafts, For you) need an account: that is where their data lives. Signed out it
  * asks to sign in; signed in it waits for the account's data, and offers a retry when that did not load.
  */
 export function RequireAccount({ what, children }: { what: string; children: ReactNode }) {
-  const { session, loading } = useAuth();
+  const { session, loading, apiUnavailable, refresh } = useAuth();
   const status = useAccountStatus();
   if (loading || (session && status === 'loading')) return <PageSkeleton label="Loading your account" />;
+  if (!session && apiUnavailable) {
+    return (
+      <Page>
+        <div className="py-8 sm:py-12">
+          <ServiceUnavailable
+            context={`your ${what}`}
+            onRetry={() => void refresh()}
+            retrying={loading}
+          />
+        </div>
+      </Page>
+    );
+  }
   if (!session) return <SignInPrompt what={what} />;
   if (status === 'error') {
     return (
-      <EmptyState
-        icon={<AlertCircle />}
-        title="Your account did not load"
-        body="Check your connection and try again. Nothing was changed."
-        action={<Button variant="primary" onClick={() => void refreshAccount()}>Try again</Button>}
-      />
+      <Page>
+        <div className="py-8 sm:py-12">
+          <ServiceUnavailable
+            context={`your ${what}`}
+            title="Unable to load your account"
+            body="We couldn't reach our servers to load your account data right now. None of your saved items were changed — please try again in a moment."
+            onRetry={() => void refreshAccount()}
+          />
+        </div>
+      </Page>
     );
   }
   return <>{children}</>;

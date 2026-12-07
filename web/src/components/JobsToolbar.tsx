@@ -335,7 +335,7 @@ export function JobsToolbar({
         onClick={() => inputRef.current?.focus()}
         ref={formRef}
         className={cn(
-          'flex min-h-11 min-w-0 flex-1 overflow-hidden items-center gap-1.5 min-[1280px]:min-h-9 rounded-md border border-border-strong bg-card px-3 cursor-text transition-colors',
+          'flex min-h-11 min-w-0 flex-1 overflow-hidden items-center gap-1.5 max-sm:flex-wrap max-sm:py-1.5 min-[1280px]:min-h-9 rounded-md border border-border-strong bg-card px-2.5 sm:px-3 cursor-text transition-colors',
           'focus-within:border-foreground focus-within:ring-2 focus-within:ring-foreground/10'
         )}
       >
@@ -400,7 +400,7 @@ export function JobsToolbar({
               inputRef.current?.focus();
             }}
             aria-label="Clear search"
-            className="inline-flex rounded-sm p-1 text-muted-foreground hover:text-foreground cursor-pointer max-sm:-mr-3 max-sm:size-11 max-sm:items-center max-sm:justify-center"
+            className="inline-flex rounded-sm p-1 text-muted-foreground hover:text-foreground cursor-pointer max-sm:-mr-1.5 max-sm:size-9 max-sm:items-center max-sm:justify-center"
           >
             <X className="size-4" />
           </button>

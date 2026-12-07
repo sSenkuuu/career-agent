@@ -11,10 +11,12 @@ import { safeNext } from '../../components/auth/next';
 import { usePlanCredits } from '../../lib/saas/hooks';
 import { pendingRefOffer } from '../../lib/referralLink';
 import { Wordmark } from '../../components/Logo';
+import { ServiceUnavailable } from '../../components/ServiceUnavailable';
+import { friendlyApiErrorMessage } from '../../lib/serviceStatus';
 
 const RESEND_SECONDS = 30;
 const a = 'text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground';
-const errorText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong. Try again.');
+const errorText = (e: unknown) => friendlyApiErrorMessage(e, 'Something went wrong. Try again.');
 
 function GoogleIcon() {
   return (
@@ -37,7 +39,7 @@ function GitHubIcon() {
 
 /** One page for sign-in and sign-up: OAuth, or an emailed 6-digit code. No passwords. */
 export function SignIn() {
-  const { session, loading, setSession } = useAuth();
+  const { session, loading, apiUnavailable, refresh, setSession } = useAuth();
   const [params] = useSearchParams();
   const next = safeNext(params.get('next'));
 
@@ -72,6 +74,15 @@ export function SignIn() {
   if (loading) return <Page><p role="status" className="sr-only">Checking your session…</p></Page>;
   // Covers both "already signed in" and the moment a code is verified.
   if (session) return <Navigate to={next} replace />;
+  if (apiUnavailable) {
+    return (
+      <Page>
+        <div className="py-8 sm:py-12">
+          <ServiceUnavailable context="sign-in" onRetry={() => void refresh()} retrying={loading} />
+        </div>
+      </Page>
+    );
+  }
 
   const oauth = (provider: 'google' | 'github') => {
     setBusy(provider);

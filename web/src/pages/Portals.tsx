@@ -7,10 +7,12 @@ import { Input } from '../components/ui/field';
 import { Button } from '../components/ui/button';
 import { SegmentedControl } from '../components/ui/segmented';
 import { EmptyState } from '../components/ui/empty-state';
+import { ServiceUnavailable } from '../components/ServiceUnavailable';
 import { MarketTabs } from '../components/MarketTabs';
 import { Page, PageHeader } from '../components/ui/page';
 import { useOverview } from '../lib/useOverview';
 import { fetcher } from '../lib/api';
+import { friendlyApiErrorMessage, isBackendUnavailableError } from '../lib/serviceStatus';
 import type { CompaniesResponse, CompanySummary } from '../lib/api';
 import { INDUSTRIES } from '../lib/searchFilters';
 import { LINKS } from '../config/links';
@@ -24,7 +26,7 @@ export function Portals() {
   const [sort, setSort] = useState<Sort>('roles');
   const [industry, setIndustry] = useState('');
   const q = query.trim();
-  const { data, size, setSize, error, isLoading } = useSWRInfinite<CompaniesResponse>(
+  const { data, size, setSize, error, isLoading, isValidating, mutate } = useSWRInfinite<CompaniesResponse>(
     (index, prev) => (prev && !prev.has_more ? null : `/v1/companies?limit=${PAGE}&offset=${index * PAGE}${q ? `&q=${encodeURIComponent(q)}` : ''}${industry ? `&industry=${industry}` : ''}`),
     fetcher,
     { revalidateOnFocus: false, shouldRetryOnError: false }
@@ -41,6 +43,7 @@ export function Portals() {
     : data?.[0]?.totals;
   const hasMore = data ? data[data.length - 1]?.has_more : false;
   const loadingMore = isLoading || (size > 0 && data && typeof data[size - 1] === 'undefined');
+  const failedEmpty = Boolean(error) && companies.length === 0;
 
   return (
     <Page width="wide">
@@ -50,7 +53,7 @@ export function Portals() {
         description="Every posting in Jobs is read from one of these companies' own applicant systems. Nothing is scraped from job boards."
       />
 
-      {totals && (
+      {!failedEmpty && totals && (
         <dl className="mb-6 grid grid-cols-2 gap-3 sm:max-w-md">
           <div className="rounded-md border border-border bg-card px-4 py-3">
             <dt className="text-xs text-muted-foreground">Companies</dt>
@@ -63,30 +66,32 @@ export function Portals() {
         </dl>
       )}
 
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="sm:w-80">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input type="search" aria-label="Search companies" placeholder="Search companies" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8" />
+      {!failedEmpty && (
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="sm:w-80">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input type="search" aria-label="Search companies" placeholder="Search companies" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8" />
+          </div>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            Don&rsquo;t see a company?{' '}
+            <a href="#request-employer" className="text-primary-text underline-offset-2 hover:underline">Request it</a>
+          </p>
+          </div>
+          <SegmentedControl
+            ariaLabel="Sort"
+            size="sm"
+            value={sort}
+            onChange={setSort}
+            options={[
+              { value: 'roles', label: 'Most roles' },
+              { value: 'name', label: 'A to Z' },
+            ]}
+          />
         </div>
-        <p className="mt-1.5 text-xs text-muted-foreground">
-          Don&rsquo;t see a company?{' '}
-          <a href="#request-employer" className="text-primary-text underline-offset-2 hover:underline">Request it</a>
-        </p>
-        </div>
-        <SegmentedControl
-          ariaLabel="Sort"
-          size="sm"
-          value={sort}
-          onChange={setSort}
-          options={[
-            { value: 'roles', label: 'Most roles' },
-            { value: 'name', label: 'A to Z' },
-          ]}
-        />
-      </div>
+      )}
 
-      {industries.length > 0 && (
+      {!failedEmpty && industries.length > 0 && (
         <div className="mb-5 flex flex-wrap gap-1.5" role="group" aria-label="Industry">
           {[{ key: '', count: 0 }, ...industries].map((i) => (
             <button
@@ -103,7 +108,21 @@ export function Portals() {
       )}
 
       {error ? (
-        <EmptyState icon={<Building2 />} title="The company list is not reachable" body={error.message || 'Try again in a moment.'} />
+        isBackendUnavailableError(error) ? (
+          <ServiceUnavailable
+            className="mt-8"
+            context="the company directory"
+            onRetry={() => void mutate()}
+            retrying={isValidating}
+          />
+        ) : (
+          <EmptyState
+            icon={<Building2 />}
+            title="Unable to load companies"
+            body={friendlyApiErrorMessage(error, 'Try again in a moment.')}
+            action={<Button variant="primary" onClick={() => void mutate()} disabled={isValidating}>Try again</Button>}
+          />
+        )
       ) : !isLoading && companies.length === 0 ? (
         <EmptyState icon={<Building2 />} title={q ? `No company matches “${q}”` : 'No companies yet'} body={q ? 'Try a shorter name.' : 'The index is being built.'} />
       ) : (

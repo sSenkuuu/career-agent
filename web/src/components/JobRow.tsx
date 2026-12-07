@@ -63,9 +63,9 @@ export const JobRow = memo(function JobRow({ job, selected, onSelect, href, eval
         aria-label={`${job.title} at ${job.company}${location ? `, ${location}` : ''}`}
         className="absolute inset-0 w-full cursor-pointer rounded-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-foreground"
       />
-      <div className="pointer-events-none relative flex gap-4 px-5 py-5 sm:px-6">
+      <div className="pointer-events-none relative flex gap-3 px-3.5 py-4 sm:gap-4 sm:px-6 sm:py-5">
         {onCheck && (
-          <label className="pointer-events-auto relative z-10 -ml-1.5 -mr-0.5 flex shrink-0 cursor-pointer self-start mt-3.5 touch:mt-0 touch:-mb-3.5 touch:-ml-3.5 touch:-mr-[22px] touch:p-3.5">
+          <label className="pointer-events-auto relative z-10 -ml-1 -mr-0.5 flex shrink-0 cursor-pointer self-start mt-3.5 touch:mt-0 touch:-mb-3.5 touch:-ml-[18px] touch:-mr-4 touch:p-3.5">
             <input type="checkbox" checked={Boolean(checked)} onChange={(e) => onCheck(job, e.target.checked)}
               aria-label={`Select ${job.title} at ${job.company}`}
               className={cn('size-4 cursor-pointer accent-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100', selecting ? 'opacity-100' : 'opacity-0')} />
@@ -73,7 +73,7 @@ export const JobRow = memo(function JobRow({ job, selected, onSelect, href, eval
         )}
         <CompanyLogo name={job.company} size={40} className="mt-0.5 shrink-0 rounded-xs" />
         <div className="min-w-0 flex-1">
-          <h3 className="text-[15px] font-medium leading-snug text-primary-text line-clamp-2 pr-8">{job.title}</h3>
+          <h3 className="text-[15px] font-medium leading-snug text-primary-text line-clamp-2 pr-1 sm:pr-4">{job.title}</h3>
           <p className="mt-2 truncate text-sm text-foreground">{job.company}</p>
           {where && <p className="mt-2 truncate text-xs max-sm:text-[13px] text-muted-foreground">{where}</p>}
           {reason && <p className="mt-1.5 line-clamp-2 text-xs max-sm:text-[13px] text-muted-foreground" title={reason}>{reason}</p>}

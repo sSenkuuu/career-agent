@@ -1,10 +1,16 @@
-import { API_BASE_URL } from './api';
+import { API_BASE_URL, ApiError } from './api';
 import type { Explore, Overview, SiteStatus } from './stats';
 
 /** The statistics endpoints are public: no session, no bot check. */
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, { signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, { signal });
+  } catch (e) {
+    if (e instanceof Error && e.name === 'AbortError') throw e;
+    throw new ApiError(0, null, false, 'Unable to reach the CareerAgent API right now. Please try again in a moment.', 'network_error');
+  }
+  if (!res.ok) throw new ApiError(res.status, null, false, '');
   return res.json();
 }
 export const fetchOverview = (s?: AbortSignal) => getJson<Overview>('/v1/stats/overview', s);

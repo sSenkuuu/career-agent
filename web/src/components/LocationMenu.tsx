@@ -50,7 +50,7 @@ export function LocationMenu({ params, country, onChange }: { params: URLSearchP
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex h-11 max-w-[9.5rem] items-center gap-1.5 rounded-md border border-border-strong bg-card px-3 text-sm font-medium text-foreground hover:bg-muted cursor-pointer min-[1280px]:h-9 sm:max-w-[12rem]"
+        className="inline-flex h-11 max-w-[7.75rem] items-center gap-1.5 rounded-md border border-border-strong bg-card px-2.5 sm:px-3 text-sm font-medium text-foreground hover:bg-muted cursor-pointer min-[1280px]:h-9 sm:max-w-[12rem]"
       >
         <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="truncate">{locationLabel(cities, country, countryName)}</span>

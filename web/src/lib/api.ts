@@ -39,16 +39,29 @@ export const botCheck = {
 
 export async function exchangeTurnstile(token: string): Promise<string> {
   const visitorId = getVisitorId();
-  const res = await fetch(`${API_BASE_URL}/v1/auth/session`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(visitorId ? { 'x-visitor-id': visitorId } : {}),
-    },
-    body: JSON.stringify({ token }),
-  });
-  const data: { session_token?: string } = await res.json().catch(() => ({}));
-  if (!res.ok || !data.session_token) throw new Error('Verification failed');
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/v1/auth/session`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(visitorId ? { 'x-visitor-id': visitorId } : {}),
+      },
+      body: JSON.stringify({ token }),
+    });
+  } catch {
+    throw new ApiError(0, null, false, 'Unable to reach the CareerAgent API right now. Please try again in a moment.', 'network_error');
+  }
+  const data: { session_token?: string; error?: string; code?: string } = await res.json().catch(() => ({}));
+  if (!res.ok || !data.session_token) {
+    throw new ApiError(
+      res.status,
+      null,
+      false,
+      data.error || (res.status >= 500 ? 'The CareerAgent API is temporarily unavailable.' : 'Verification failed'),
+      data.code
+    );
+  }
   return data.session_token;
 }
 
@@ -289,7 +302,12 @@ export class ApiError extends Error {
         ? DAILY_LIMIT_MESSAGE
         : status === 429
         ? 'Too many requests to the job index. Wait a minute and try again.'
-        : serverMessage || (status === 503 ? 'The service is busy right now. Try again in a moment.' : 'An error occurred while fetching the data.')
+        : serverMessage ||
+          (status === 503
+            ? 'The service is busy right now. Try again in a moment.'
+            : status === 0 || status >= 500
+            ? 'The CareerAgent API is temporarily unavailable. Please try again in a moment.'
+            : 'An error occurred while fetching the data.')
     );
     this.status = status;
     this.retryAfterSecs = retryAfterSecs;
@@ -303,7 +321,14 @@ export const fetcher = async (url: string) => {
   for (let attempt = 0; ; attempt++) {
     // The session cookie identifies a signed-in user to the daily quota. Needs the API
     // build that sends Access-Control-Allow-Credentials (career-agent-api >= 866a43e).
-    const res = await indexFetch(API_BASE_URL + url, { credentials: 'include' });
+    let res: Response;
+    try {
+      res = await indexFetch(API_BASE_URL + url, { credentials: 'include' });
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      if (e instanceof Error && e.name === 'AbortError') throw e;
+      throw new ApiError(0, null, false, 'Unable to reach the CareerAgent API right now. Please try again in a moment.', 'network_error');
+    }
     if (res.ok) return res.json();
     const ra = Number(res.headers.get('retry-after'));
     const retryAfter = Number.isFinite(ra) && ra > 0 ? ra : null;
@@ -324,19 +349,25 @@ export const fetcher = async (url: string) => {
 export type ReportReason = 'dead_link' | 'already_closed' | 'spam_or_scam' | 'incorrect_metadata';
 
 export async function reportJob(jobId: string, reason: ReportReason = 'dead_link', details?: string) {
-  const res = await indexFetch(`${API_BASE_URL}/v1/jobs/report`, {
-    method: 'POST',
-    credentials: 'include', // the session cookie, so the admin sees which signed-in user reported
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ 
-      job_id: jobId, 
-      reason,
-      details: details?.trim() || undefined 
-    }),
-  });
+  let res: Response;
+  try {
+    res = await indexFetch(`${API_BASE_URL}/v1/jobs/report`, {
+      method: 'POST',
+      credentials: 'include', // the session cookie, so the admin sees which signed-in user reported
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        job_id: jobId,
+        reason,
+        details: details?.trim() || undefined,
+      }),
+    });
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError(0, null, false, 'Unable to reach the CareerAgent API right now. Please try again in a moment.', 'network_error');
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to report job');
+    throw new ApiError(res.status, null, false, err.error || (res.status >= 500 ? 'The CareerAgent API is temporarily unavailable.' : 'Failed to report job'));
   }
   return res.json();
 }

@@ -25,6 +25,8 @@ import { JobsToolbar } from '../components/JobsToolbar';
 import { ReadingPane } from '../components/ReadingPane';
 import { Button } from '../components/ui/button';
 import { EmptyState } from '../components/ui/empty-state';
+import { ServiceUnavailable } from '../components/ServiceUnavailable';
+import { friendlyApiErrorMessage, isBackendUnavailableError } from '../lib/serviceStatus';
 import { cn } from '../lib/utils';
 import { track } from '../lib/track';
 import { useAuth } from '../context/AuthContext';
@@ -483,7 +485,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   // Desktop keeps a posting open at all times; phones open one only on tap. A deep link (/jobs/:id, ?job=) to a
   // posting outside the loaded list is fetched by id; the key matches ReadingPane's, so SWR asks only once.
   const listed = useMemo(() => (selectedJobId ? jobs.find((j) => j.id === selectedJobId) : undefined), [jobs, selectedJobId]);
-  const { data: linkedData, error: linkedError } = useSWR<JobDetailResponse>(selectedJobId ? `/v1/jobs/${selectedJobId}` : null, fetcher, {
+  const { data: linkedData, error: linkedError, isValidating: linkedValidating, mutate: mutateLinked } = useSWR<JobDetailResponse>(selectedJobId ? `/v1/jobs/${selectedJobId}` : null, fetcher, {
     revalidateOnFocus: false,
     shouldRetryOnError: false,
   });
@@ -500,7 +502,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
         ? 'Showing the last loaded jobs. Search is busy right now, try again shortly.'
         : 'Showing the last loaded jobs. Search is busy, retrying...'
       : retriesExhausted
-      ? 'Showing the last loaded jobs. The site is busy right now, try again shortly.'
+      ? 'Showing the last loaded jobs. The API is temporarily unavailable, try again shortly.'
       : 'Showing the last loaded jobs, refreshing...'
     : null;
 
@@ -513,13 +515,13 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
       ? 'Daily limit reached'
       : isSearchUnavailable
       ? isAutoRetrying
-        ? 'Search is busy, retrying...'
-        : 'Search is busy'
-      : isRetryable
+        ? 'Search unavailable, retrying...'
+        : 'Search unavailable'
+      : isBackendUnavailableError(error) || isRetryable
       ? isAutoRetrying
-        ? 'Busy right now, retrying...'
-        : 'Site busy'
-      : 'Feed unavailable'
+        ? 'API unavailable, retrying...'
+        : 'API unavailable'
+      : 'Service unavailable'
     : total !== undefined
     ? allJobs ? countLine(total, countMeta, `${total === 1 ? 'job' : 'jobs'}, newest first`) : countLine(total, countMeta, total === 1 ? 'match' : 'matches')
     : allJobs
@@ -551,7 +553,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <Onboarding />
-      <div className="mx-auto flex w-full max-w-[1760px] flex-1 min-h-0 flex-col gap-6 px-4 pt-6 pb-4 sm:px-6 md:pt-8 md:pb-8 xl:px-10">
+      <div className="mx-auto flex w-full max-w-[1760px] flex-1 min-h-0 flex-col gap-4 px-3 pt-4 pb-2 sm:gap-6 sm:px-6 sm:pt-6 sm:pb-4 md:pt-8 md:pb-8 xl:px-10">
         <div className={cn("has-[>:empty]:hidden", detailOpen && "hidden lg:block")}>
           <JobsToolbar
             servedCountry={searchParams.get('country') ? undefined : (data?.[0]?.country || implicitCountry || undefined)}
@@ -568,38 +570,42 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
           />
         </div>
         {/* One resume prompt at a time: on a phone the list carries it, from lg up the posting's Draft panel does. */}
-        <ResumeHint className={cn('-mt-2 lg:hidden', detailOpen && 'hidden')} to="/profile#resume" message="Add your resume to get AI match scores." actionLabel="Add resume" onClick={() => window.dispatchEvent(new CustomEvent('open_onboarding_modal'))} />
+        <ResumeHint className={cn('-mt-1 lg:hidden', detailOpen && 'hidden')} to="/profile#resume" message="Add your resume to get AI match scores." actionLabel="Add resume" onClick={() => window.dispatchEvent(new CustomEvent('open_onboarding_modal'))} />
 
         <div className="flex flex-1 min-h-0 gap-8">
             {/* List */}
             <section aria-label="Job postings" className={cn('min-h-0 w-full flex-col lg:flex lg:w-[400px] xl:w-[440px] lg:shrink-0', detailOpen ? 'hidden' : 'flex')}>
               {/* Phones show the list alone: it needs a heading (from lg the posting has its own). */}
               <h1 className="sr-only lg:hidden">{mode === 'matches' ? 'Jobs for you' : 'Jobs'}</h1>
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-card">
-              <div className="flex items-center gap-1 border-b border-border px-3">
-                {([['all', '/jobs', 'Jobs'], ['matches', '/matches', 'For you']] as const).map(([m, to, label]) => (
-                  <Link key={m} to={to + (searchParams.toString() ? '?' + searchParams.toString() : '')} replace state={m === 'all' ? { jobsTab: true } : undefined} aria-current={mode === m ? 'page' : undefined} className={cn('-mb-px border-b-2 px-2.5 py-2.5 text-sm font-medium', mode === m ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>{label}</Link>
-                ))}
-                <div className="ml-auto flex items-center gap-1">
-                  {canBulk && (
-                    <EvaluateTopControl
-                      filters={{ ...candFilters, ai_only: undefined }}
-                      onBatch={() => { void candMutate(undefined, { revalidate: true }); }}
-                    />
-                  )}
-                  <span className="[&_button]:h-auto [&_button]:border-transparent [&_button]:bg-transparent [&_button]:px-2.5 [&_button]:py-2.5 [&_button]:rounded-none [&_button]:font-medium [&_button]:-mr-2.5">{sortMenu}</span>
+              <div className="flex min-h-0 flex-1 flex-col rounded-md border border-border bg-card">
+              <div className="flex flex-wrap items-center rounded-t-md border-b border-border">
+                <div className={cn('flex items-center gap-1 px-3', (canBulk || sortMenu) && 'max-sm:w-full max-sm:border-b max-sm:border-border/70')}>
+                  {([['all', '/jobs', 'Jobs'], ['matches', '/matches', 'For you']] as const).map(([m, to, label]) => (
+                    <Link key={m} to={to + (searchParams.toString() ? '?' + searchParams.toString() : '')} replace state={m === 'all' ? { jobsTab: true } : undefined} aria-current={mode === m ? 'page' : undefined} className={cn('-mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b-2 px-2.5 py-2.5 text-sm font-medium max-sm:min-h-11 lg:px-2', mode === m ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>{label}</Link>
+                  ))}
                 </div>
+                {(canBulk || sortMenu) && (
+                  <div className="ml-auto flex items-center gap-1.5 px-3 max-sm:w-full max-sm:justify-between max-sm:py-1.5 sm:pl-0">
+                    {canBulk && (
+                      <EvaluateTopControl
+                        filters={{ ...candFilters, ai_only: undefined }}
+                        onBatch={() => { void candMutate(undefined, { revalidate: true }); }}
+                      />
+                    )}
+                    <span className="[&_button]:h-auto [&_button]:border-transparent [&_button]:bg-transparent [&_button]:px-2 [&_button]:py-2.5 [&_button]:rounded-none [&_button]:font-medium [&_button]:-mr-2 max-sm:[&_button]:min-h-9 max-sm:[&_button]:py-1.5 max-sm:[&_button]:px-1.5 max-sm:[&_button]:-mr-1.5">{sortMenu}</span>
+                  </div>
+                )}
               </div>
               {canBulk && pickedJobs.length > 0 ? (
                 <BulkEvaluateBar picked={pickedJobs} page={shownJobs} onPick={(js) => setPickedIds(new Set(js.map((j) => j.id)))} onClear={() => setPickedIds(new Set())} />
               ) : (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-3 py-2">
                 <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite" title={ranked ? 'All matching jobs ranked' : undefined}>
                   {ranked && <span className="size-2 shrink-0 rounded-full bg-success" aria-hidden="true" />}
                   {summary}
                 </p>
                 {session && hasProfile && !allJobs && (
-                  <RankAllControl className="ml-auto empty:hidden has-[[role=progressbar]]:w-full" country={countryRank} countryName={countryRank ? countryName(countryRank.code) : undefined} total={hasStoredTotal ? storedTotal : undefined} mode={candPages?.[0]?.mode} onRanked={setRankedLocal} onReady={() => { void candMutate(undefined, { revalidate: true }); }} />
+                  <RankAllControl className="empty:hidden has-[[role=progressbar]]:w-full" country={countryRank} countryName={countryRank ? countryName(countryRank.code) : undefined} total={hasStoredTotal ? storedTotal : undefined} mode={candPages?.[0]?.mode} onRanked={setRankedLocal} onReady={() => { void candMutate(undefined, { revalidate: true }); }} />
                 )}
               </div>
               )}
@@ -636,7 +642,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
                   )}
                 </div>
               )}
-              <div ref={scrollRef} onScroll={rememberScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div ref={scrollRef} onScroll={rememberScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-b-md max-lg:pb-[calc(4rem+env(safe-area-inset-bottom))]">
                 {isLoadingInitialData && (
                   <div aria-label="Loading postings">
                     <AiWorking className="border-b border-border px-5 py-4" steps={loadSteps} stepMs={3500} />
@@ -682,40 +688,49 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
                 {failedEmpty && dailyLimit && <QuotaNotice className="px-5 py-6" />}
 
                 {failedEmpty && !dailyLimit && (
-                  <EmptyState
-                    icon={<AlertCircle />}
-                    title={
-                      isSearchUnavailable
-                        ? isAutoRetrying
-                          ? 'Search is busy, retrying...'
-                          : 'Search is busy right now'
-                        : isRetryable
-                        ? isAutoRetrying
-                          ? 'Busy right now, retrying...'
-                          : 'The site is busy right now'
-                        : 'The job feed is not reachable'
-                    }
-                    body={
-                      isSearchUnavailable
-                        ? isAutoRetrying
-                          ? (error instanceof ApiError && error.serverMessage ? error.serverMessage : 'Search is busy right now, retrying...')
-                          : (error instanceof ApiError && error.serverMessage ? error.serverMessage : 'Search is busy right now. Please try again shortly.')
-                        : isRetryable
-                        ? isAutoRetrying
-                          ? (error instanceof ApiError && error.serverMessage ? error.serverMessage : 'Busy right now, retrying...')
-                          : (error instanceof ApiError && error.serverMessage ? error.serverMessage : 'The site is busy right now. Please try again shortly.')
-                        : (error.message || 'The service may be restarting. Try again in a moment.')
-                    }
-                    action={
-                      <>
-                        <Button variant="primary" onClick={handleRetry} disabled={isRetrying}>
-                          <RefreshCw className={isRetrying || isAutoRetrying ? 'animate-spin' : ''} />
-                          {isRetrying ? 'Connecting' : 'Try again'}
-                        </Button>
-                        {hasActiveFilters && <Button onClick={() => setSearchParams(new URLSearchParams())}>Clear filters</Button>}
-                      </>
-                    }
-                  />
+                  isSearchUnavailable || isRetryable || isBackendUnavailableError(error) ? (
+                    <div className="p-3 sm:p-4">
+                      <ServiceUnavailable
+                        compact
+                        className="w-auto"
+                        context={isSearchUnavailable ? 'job search' : 'job listings'}
+                        title={
+                          isSearchUnavailable
+                            ? isAutoRetrying
+                              ? 'Job search is reconnecting…'
+                              : 'Job search is temporarily unavailable'
+                            : isAutoRetrying
+                            ? 'Reconnecting to CareerAgent API…'
+                            : undefined
+                        }
+                        body={
+                          isSearchUnavailable
+                            ? 'Our search index is temporarily busy or restarting. Please try again in a moment, or clear filters to browse the main feed.'
+                            : undefined
+                        }
+                        onRetry={handleRetry}
+                        retrying={isRetrying || isAutoRetrying}
+                        extraAction={hasActiveFilters ? (
+                          <Button size="sm" onClick={() => setSearchParams(new URLSearchParams())}>Clear filters</Button>
+                        ) : undefined}
+                      />
+                    </div>
+                  ) : (
+                    <EmptyState
+                      icon={<AlertCircle />}
+                      title="Could not load job listings"
+                      body={friendlyApiErrorMessage(error, 'We could not load this job feed right now. Please try again in a moment.')}
+                      action={
+                        <>
+                          <Button variant="primary" onClick={handleRetry} disabled={isRetrying}>
+                            <RefreshCw className={isRetrying || isAutoRetrying ? 'animate-spin' : ''} />
+                            {isRetrying ? 'Checking…' : 'Try again'}
+                          </Button>
+                          {hasActiveFilters && <Button onClick={() => setSearchParams(new URLSearchParams())}>Clear filters</Button>}
+                        </>
+                      }
+                    />
+                  )
                 )}
 
                 {isEmpty && forYouEmpty && (
@@ -811,11 +826,11 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
                       Back to jobs
                     </Button>
                   </div>
-                ) : linkGone || linkedError ? (
+                ) : linkGone ? (
                   <EmptyState
                     icon={<SearchX />}
-                    title={linkGone ? 'This posting has closed or moved' : 'This posting did not load'}
-                    body={linkGone ? 'The employer took it down or changed its link. Search for the role to find it again.' : linkedError.message}
+                    title="This posting has closed or moved"
+                    body="The employer took it down or changed its link. Search for the role to find it again."
                     action={
                       <Button onClick={() => setJob(null)}>
                         <ArrowLeft />
@@ -823,6 +838,42 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
                       </Button>
                     }
                   />
+                ) : linkedError ? (
+                  isBackendUnavailableError(linkedError) ? (
+                    <div className="flex h-full items-center justify-center p-4">
+                      <ServiceUnavailable
+                        compact
+                        context="this job posting"
+                        onRetry={() => void mutateLinked()}
+                        retrying={linkedValidating}
+                        hideHomeLink
+                        extraAction={
+                          <Button size="sm" onClick={() => setJob(null)}>
+                            <ArrowLeft />
+                            Back to jobs
+                          </Button>
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <EmptyState
+                      icon={<SearchX />}
+                      title="This posting did not load"
+                      body={friendlyApiErrorMessage(linkedError, 'We could not load this posting right now.')}
+                      action={
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <Button variant="primary" onClick={() => void mutateLinked()} disabled={linkedValidating}>
+                            <RefreshCw className={linkedValidating ? 'animate-spin' : ''} />
+                            {linkedValidating ? 'Checking…' : 'Try again'}
+                          </Button>
+                          <Button onClick={() => setJob(null)}>
+                            <ArrowLeft />
+                            Back to jobs
+                          </Button>
+                        </div>
+                      }
+                    />
+                  )
                 ) : (
                   <p className="p-6 text-sm text-muted-foreground" aria-busy="true">Loading the posting</p>
                 )}
