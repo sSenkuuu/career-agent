@@ -47,6 +47,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
         category: 'Fixed',
         items: [
           'Fixed mobile search box wrapping into two lines when keyword pills are active, and made For you keyword searches significantly faster.',
+          'Fixed multi-word searches on Jobs (such as "azure apim") falling back to single-word matches when sorted by newest first.',
           'Fixed mobile card spacing, horizontal overflow, and Evaluate top popover positioning on narrow screens.',
           'Selection checkboxes and bulk actions now stay isolated per tab between Jobs and For you.',
           'Cleaner card layout on Following and extension AI form answering with complete open form field context.',

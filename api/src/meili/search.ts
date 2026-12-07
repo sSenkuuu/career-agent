@@ -117,6 +117,7 @@ export async function meiliSearchJobs(
   // With text, the Meilisearch `sort` rule only breaks relevance ties (it cannot move earlier without undoing the CRED exactness fix).
   const byDate = sort === 'recent' && q.trim() !== '';
   const sortParam = sort === 'recent' && !byDate ? ['posted:desc'] : [];
+  const matchingStrategy: 'all' | 'last' = search.hasOr ? 'last' : 'all';
   let pool: string[] | undefined, poolHits = 0;
 
   // Leftover Postgres filters that cannot live in Meilisearch
@@ -201,7 +202,7 @@ export async function meiliSearchJobs(
         limit: byDate ? RECENT_POOL : window,
         offset: byDate ? 0 : start,
         attributesToRetrieve: byDate ? ['id', 'posted'] : ['id'],
-        matchingStrategy: 'last',
+        matchingStrategy,
         showRankingScoreDetails: byDate || undefined,
         facets: round === 0 && facetNames.length ? facetNames : undefined,
         attributesToSearchOn: search.titleOnly ? ['title'] : undefined,
@@ -274,7 +275,7 @@ export async function meiliSearchJobs(
         limit: byDate ? RECENT_POOL : fedWindow,
         offset: 0,
         attributesToRetrieve: ['id', 'posted'],
-        matchingStrategy: 'last',
+        matchingStrategy,
         showRankingScore: true,
         showRankingScoreDetails: byDate || undefined,
         facets: facetNames.length ? facetNames : undefined,

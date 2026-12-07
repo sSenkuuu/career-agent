@@ -888,6 +888,8 @@ export interface JobSearch {
   facets?: string[];
   /** A leading `title:` in q: search the title only (src/search/operators.ts). */
   titleOnly?: boolean;
+  /** Uppercase `OR` alternatives present in q: allows partial/fallback matching instead of requiring every word. */
+  hasOr?: boolean;
 }
 
 /** The one job search: up to limit + 1 rows (one per group), and the total on the first page (null on later ones). */
@@ -1348,7 +1350,7 @@ app.get('/v1/jobs', { preValidation: [(app as any).authenticate] }, async (reque
     nlf, city: hasCity ? city : undefined, atsProvider, postedWithinDays: hasPostedWithin ? postedWithinDays : undefined,
     includeExcerpt, includeHidden, sort: poolMode ? 'diverse' : sort, limit: searchLimit, offset: poolMode ? 0 : offset, pref,
     sector: hasSector ? sectorList : undefined, ...(includeUnstated ? {} : { includeUnstated: false }),
-    ...(facetNames.length ? { facets: facetNames } : {}), ...(ops.titleOnly ? { titleOnly: true } : {}),
+    ...(facetNames.length ? { facets: facetNames } : {}), ...(ops.titleOnly ? { titleOnly: true } : {}), ...(ops.alternatives > 1 ? { hasOr: true } : {}),
   });
   const countryOnly = (offset === 0 || poolMode) && Boolean(country) && !nl && !hasText && !mustSkills.length && !company && !hasWorkplaceType &&
     !rawLocation && !atsProvider && !hasPostedWithin && excludeTerms.length === 0 && !Object.keys(explicitFilters).length && !hasSector;

@@ -386,8 +386,13 @@ describe('Search Path Ordering & Hydration', () => {
     expect(p1.depth).toBe(3);
     const call = searchFn.mock.calls[0][1];
     expect(call.sort).toBeUndefined();
+    expect(call.matchingStrategy).toBe('all');
     expect(call.showRankingScoreDetails).toBe(true); // 'prefix' (cred -> credit) left the pool
     expect((await run(2, ['engineer'])).rows.map((r) => r.id)).toEqual(['old']);
+
+    searchFn.mockClear();
+    await meiliSearchJobs(mockClient, { qTerms: ['azure', 'aws'], hasOr: true, countries: ['IN'], sort: 'recent', limit: 2, offset: 0 }, db);
+    expect(searchFn.mock.calls[0][1].matchingStrategy).toBe('last');
 
     searchFn.mockClear();
     await run(0, []);
@@ -562,6 +567,8 @@ describe('Federated Multi-Index Routing & Global Sync', () => {
 
     const res = await meiliSearchJobs(client, { qTerms: ['engineer'], countries: ['IN', 'US'], sort: 'relevance', limit: 20, offset: 0 }, dbReader);
     expect(search).toHaveBeenCalledTimes(2);
+    expect(search.mock.calls[0][1].matchingStrategy).toBe('all');
+    expect(search.mock.calls[1][1].matchingStrategy).toBe('all');
     expect(res.rows.map((r) => r.id)).toEqual(['us-1', 'in-1', 'in-2']);
     expect(res.total).toBe(19);
     expect(res.facets?.sector).toEqual([

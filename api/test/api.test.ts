@@ -220,7 +220,7 @@ describe('GET /v1/jobs - Search & Facets', () => {
     expect(resIndia.json().jobs[0].company).toBe('Onsite Co');
   });
 
-  it('searches comma-separated keywords as one query: the jobs with every term first, then the jobs with the leading ones, across title, company, description, and AI metadata', async () => {
+  it('requires every keyword by default (and allows OR fallback), across title, company, skills, and summary', async () => {
     await DB.prepare(
       `INSERT INTO jobs (id, job_fingerprint, company, title, url, structured_metadata)
        VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)`
@@ -231,11 +231,12 @@ describe('GET /v1/jobs - Search & Facets', () => {
     ).run();
     await seedJob({ title: 'Java Data Engineer', structured_metadata: JSON.stringify({ tech_stack: ['Python'] }) });
 
-    // Two keyword chips, as the web sends them ("java, python"): the job with both first. Meilisearch drops words from the right
-    // when nothing has them all (matchingStrategy last), so then the jobs with the leading word follow; "python" alone no longer counts.
-    expect(await searchTitles('/v1/jobs?q=java,%20python')).toEqual(['Java Data Engineer', 'Java Architect']);
-    expect(await searchTitles('/v1/jobs?q=java,%20python,%20react')).toEqual(['Java Data Engineer', 'Java Architect']);
-    expect(await searchTitles('/v1/jobs?q=python,%20java')).toEqual(['Java Data Engineer', 'Data Scientist']);
+    // Multi-term queries and comma-separated keyword chips require every term (matchingStrategy all) so partial matches do not flood results.
+    expect(await searchTitles('/v1/jobs?q=java,%20python')).toEqual(['Java Data Engineer']);
+    expect(await searchTitles('/v1/jobs?q=java,%20python,%20react')).toEqual([]);
+    expect(await searchTitles('/v1/jobs?q=python,%20java')).toEqual(['Java Data Engineer']);
+    // Explicit OR keeps matchingStrategy last (all terms first, then leading alternatives).
+    expect(await searchTitles('/v1/jobs?q=java%20OR%20python')).toEqual(['Java Data Engineer', 'Java Architect']);
     // must_skills is the one hard requirement (jobs.skills, or the text of a job without them).
     await DB.prepare(`UPDATE jobs SET skills = ARRAY['python'] WHERE title = 'Java Data Engineer'`).run();
     expect(await searchTitles('/v1/jobs?q=java&must_skills=python')).toEqual(['Java Data Engineer']);
@@ -346,13 +347,35 @@ describe('GET /v1/jobs - Search & Facets', () => {
     expect(await searchTitles('/v1/jobs?q=java')).toEqual(['Java Architect', 'JavaScript Developer']);
     expect(await searchTitles('/v1/jobs?q=kubernetes')).toEqual(['Platform Engineer']);
     expect(await searchTitles('/v1/jobs?q=tableau')).toEqual(['Data Analyst']);
-    // No job has both words: the words are dropped from the right until something matches (the Postgres partial mode is gone).
+    // Without OR, multi-word queries require every word (no fallback to single-word matches).
     for (const q of ['platform%20architect', 'platform,architect']) {
       const res = await app.inject({ method: 'GET', url: `/v1/jobs?q=${q}` });
-      expect(res.json().jobs.map((j: any) => j.title)).toEqual(['Platform Engineer']);
+      expect(res.json().jobs).toEqual([]);
     }
+    // Explicit OR drops from the right when nothing matches all words.
+    expect(await searchTitles('/v1/jobs?q=platform%20OR%20architect')).toEqual(['Platform Engineer']);
     // Nothing has any word: mode none, not an error.
     expect((await app.inject({ method: 'GET', url: '/v1/jobs?q=zzzqqq%20plorbx' })).json()).toMatchObject({ jobs: [], total: 0, search: { mode: 'none' } });
+  });
+
+  it('multi-word search with sort=recent requires all terms and excludes single-term postings', async () => {
+    await seedJob({
+      title: 'Azure APIM Engineer',
+      country_code: 'IN',
+      posted_at: new Date('2026-11-20T10:00:00Z'),
+      structured_metadata: JSON.stringify({ tech_stack: ['Azure', 'APIM'] }),
+    });
+    await seedJob({
+      title: 'AI Engineer',
+      country_code: 'IN',
+      posted_at: new Date('2026-12-01T10:00:00Z'),
+      structured_metadata: JSON.stringify({ tech_stack: ['Azure OpenAI', 'Python'] }),
+    });
+
+    const res = await app.inject({ method: 'GET', url: '/v1/jobs?q=azure%20apim&country=IN&sort=recent' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().jobs.map((j: any) => j.title)).toEqual(['Azure APIM Engineer']);
+    expect(res.json().total).toBe(1);
   });
 
   it('finds words in requirements_summary and skills while omitting unindexed raw/cleaned description body', async () => {
@@ -1128,8 +1151,9 @@ describe('GET /v1/jobs - relevance, location and depth', () => {
     expect(await searchTitles('/v1/jobs?q=java')).toEqual(['Java Architect', 'Platform Engineer', 'Backend Engineer']);
     // An explicit sort still wins.
     expect(await searchTitles('/v1/jobs?q=java&sort=recent')).toEqual(['Platform Engineer', 'Backend Engineer', 'Java Architect']);
-    // Both words first (several placeholders in play), the job with only one after them.
-    expect(await searchTitles('/v1/jobs?q=java,engineer&company=Seed')).toEqual(['Platform Engineer', 'Backend Engineer', 'Java Architect']);
+    // Both words required by default (Platform/Backend Engineer match both; Java Architect lacks "engineer"); OR keeps single-word fallback.
+    expect(await searchTitles('/v1/jobs?q=java,engineer&company=Seed')).toEqual(['Platform Engineer', 'Backend Engineer']);
+    expect(await searchTitles('/v1/jobs?q=java%20OR%20engineer&company=Seed')).toEqual(['Platform Engineer', 'Backend Engineer', 'Java Architect']);
     // No keywords: no relevance, the usual newest-first feed.
     expect(await searchTitles('/v1/jobs?company=Seed')).toEqual(['Designer', 'Platform Engineer', 'Backend Engineer', 'Java Architect']);
   });
