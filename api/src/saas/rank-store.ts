@@ -40,11 +40,11 @@ export const RANK_SCORE_VERSION = 4; // 3: experience range preference (yoe_pref
 const MARGIN = 10;
 const bar = (minScore: number) => Math.max(minScore - MARGIN, 0);
 
-/** How much of the corpus a user's build scans: Pro every job in scope ('full'), Plus the best 5,000 skill/title candidates ('candidates'), Free the best 1,000 ('basic'). */
+/** How much of the corpus a user's build scans: Pro every job in scope ('full'), Plus the best 5,000 skill/title candidates ('candidates'), Free the best 500 ('basic'). */
 export type Depth = 'full' | 'candidates' | 'basic';
 export const depthOf = (plan: string): Depth => (plan === 'pro' ? 'full' : plan === 'plus' ? 'candidates' : 'basic');
-/** The best jobs kept per plan: Free 1,000, Plus 5,000, Pro every job (up to the storage cap). */
-export const depthCap = (d: Depth): number => (d === 'full' ? rankStoreMax() : Math.min(d === 'candidates' ? 5000 : 1000, rankStoreMax()));
+/** The best jobs kept per plan: Free 500, Plus 5,000, Pro every job (up to the storage cap). */
+export const depthCap = (d: Depth): number => (d === 'full' ? rankStoreMax() : Math.min(d === 'candidates' ? 5000 : 500, rankStoreMax()));
 export const rankDepth = async (userId: string): Promise<Depth> => depthOf((await getSubscription(userId)).plan);
 
 /** The lowest base score worth storing for this profile: the env floor, or lower when min_score's own bar is lower. */

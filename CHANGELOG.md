@@ -8,6 +8,7 @@ All notable changes to CareerAgent's server stack (api, web app, crawler). The C
 - extension 1.8.0: ask for a referral from a job page (find people at the company, write a connection note or message, fill LinkedIn's box, record the ask with a follow-up), with a tone choice and a link to the web Drafts page for more options. It warns when the profile is empty instead of writing from nothing.
 - web: the job's link reads "Find people at {company} and ask for a referral".
 - web / api: Settings options for match alert frequency (`instant`, `6h`, `daily`, `off`) and opt-in daily Auto AI-review (`20`/`40`/`60`/`100`), "Clear all" in the notifications panel (`DELETE /v1/notifications`), automatic top banner visibility for unread admin broadcasts, `skills` filter pills on For you, and "Evaluate top" (`20`/`40`/`60`/`100`) batch AI review.
+- web: public `/changelog` page and footer build/version tag (`vX.Y.Z · <sha>`).
 - extension: Chrome Web Store `submit_to_store` workflow dispatch step in `release.yml`.
 
 ### Changed
@@ -15,6 +16,7 @@ All notable changes to CareerAgent's server stack (api, web app, crawler). The C
 - extension: send all open/unmapped form text, number, and cover-letter/additional-info fields to `/v1/ai/answer-form` with full profile, resume, and 3,000-character job context.
 - api: referral and connection-note drafts no longer mention a team or hiring manager, and carry no notes or placeholders.
 - api / web: accelerate For you keyword search via Meilisearch ID lookup, sort AI-evaluated jobs first in Best match, lower resume tailoring from 3 to 2 credits, bill resume chat edits at 1 credit (unblocked from Gemma-only routing), wire "Align fully" rewriting with larger output limits, and disable background Stage 2 auto-evaluation by default.
+- api / web: lower the Free (`basic`) background match ranking cap from `1,000` to `500` (`depthCap('basic')`) and clarify the Free vs Pro comparison on `/pricing` ("Everything in Free, plus:" and uncapped location ranking on Pro).
 
 ## [0.1.1] - 2026-11-30
 

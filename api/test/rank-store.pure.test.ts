@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countryProfile, depthOf, inScope, finalScore, floorFor, readGate, scoreHash, stageBatch, statusBody, trimRows, baseScore, RANK_SCORE_VERSION, type StoredRow } from '../src/saas/rank-store';
+import { countryProfile, depthCap, depthOf, inScope, finalScore, floorFor, rankStoreMax, readGate, scoreHash, stageBatch, statusBody, trimRows, baseScore, RANK_SCORE_VERSION, type StoredRow } from '../src/saas/rank-store';
 import { SIM_NEUTRAL, matchScore } from '../src/saas/matchscore';
 import { RANK_ALL_MARGIN, rankAllBar } from '../src/saas/matching';
 import type { Profile } from '../src/saas/profile';
@@ -49,6 +49,7 @@ describe('scoreHash (what makes a stored list rebuild)', () => {
     expect(scoreHash(profile, 'n', 55, 'basic')).not.toBe(scoreHash(profile, 'n', 55, 'candidates'));
     expect(scoreHash(profile, 'n', 55)).toBe(scoreHash(profile, 'n', 55, 'full'));
     expect([depthOf('pro'), depthOf('plus'), depthOf('free')]).toEqual(['full', 'candidates', 'basic']);
+    expect([depthCap('basic'), depthCap('candidates'), depthCap('full')]).toEqual([500, 5000, rankStoreMax()]);
   });
   it('ignores fields that do not change a score', () => {
     const a = h(profile);

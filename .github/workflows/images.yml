@@ -68,6 +68,7 @@ jobs:
             name: career-agent-web
             context: web
             file: web/Dockerfile.selfhost
+            build_args: GIT_COMMIT_HASH=${{ github.sha }}
           - key: seeder
             name: career-agent-seeder
             context: seeder

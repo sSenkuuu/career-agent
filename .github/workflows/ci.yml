@@ -106,6 +106,8 @@ jobs:
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      VITE_APP_COMMIT: ${{ github.sha }}
     defaults:
       run:
         working-directory: web

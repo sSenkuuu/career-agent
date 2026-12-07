@@ -65,6 +65,7 @@ const Extension: ComponentType = HOSTED ? lazy(() => import('./pages/Extension')
 const Report: ComponentType = HOSTED ? lazy(() => import('./pages/Report').then((m) => ({ default: m.Report }))) : Gone;
 const Referral: ComponentType = HOSTED ? lazy(() => import('./pages/Referral').then((m) => ({ default: m.Referral }))) : Gone;
 const Share = lazy(() => import('./pages/Share').then((m) => ({ default: m.Share })));
+const Changelog = lazy(() => import('./pages/Changelog').then((m) => ({ default: m.Changelog })));
 /** /matches/:id was For you's copy of /jobs/:id. */
 /** Signed in: straight to Jobs, without first showing the landing placeholder while its code loads. */
 function HostedRoot() {
@@ -197,6 +198,7 @@ function App() {
                         <Route path="/logs" element={<Navigate to="/settings/activity" replace />} />
 
                         <Route path="/share" element={<Share />} />
+                        <Route path="/changelog" element={<Changelog />} />
 
                         {HOSTED && (
                           <>

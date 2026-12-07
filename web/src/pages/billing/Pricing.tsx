@@ -25,7 +25,7 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: 'What does Pro include?',
-    a: 'Pro is a 30-day pass with 200 AI credits, on top of everything in Free (search, the pipeline and extension autofill): match scores and fit summaries, cover letters, answers, outreach and referral request drafts, tailored resumes and reading your resume into your profile. It also ranks every job in your location with no cap (Free ranks your best 1,000 matches), runs deep AI reviews of postings against your resume, and sends instant Telegram alerts for new job matches, followed companies and saved-search alerts, checked every couple of minutes, plus higher daily ranking limits. Following up to 10 companies and 5 search alerts, with a count of new jobs, is free on every plan. Credits reset when your next pass starts; they do not roll over.',
+    a: 'Pro is a 30-day pass with 200 AI credits, on top of everything in Free (search, the pipeline, extension autofill, and trying AI tools with 10 monthly credits): full-scale deep AI reviews, match scores and fit summaries, cover letters, answers, outreach and referral request drafts, tailored resumes, and reading your resume into your profile. It also ranks every job in your location with no cap (Free ranks your best 500 matches) and extra countries on demand, and sends instant Telegram alerts plus daily or weekly email digests for new job matches, followed companies and saved-search alerts. Following up to 10 companies and 5 search alerts, with web badge counts of new jobs, is free on every plan. Credits reset when your next pass starts; they do not roll over.',
   },
   {
     q: 'Can I self-host for free?',
@@ -52,13 +52,13 @@ const EXAMPLE: { key: string; count: number; noun: [string, string] }[] = [
 const unit = (c: number) => `${creditCount(c)} ${c <= 1 ? 'credit' : 'credits'}`;
 const inr = (amount: number) => formatPrice({ amount, currency: 'INR', interval: 'month' });
 
-/** What Pro adds, each with its own accent so the list scans by colour as well as by word. */
+/** What Pro adds on top of Free, each with its own accent so the list scans by colour as well as by word. */
 const PRO_FEATURES: { icon: LucideIcon; tint: string; title: string; body: string }[] = [
-  { icon: Sparkles, tint: 'bg-tint-yellow', title: 'AI review', body: 'Deep evaluation of full job descriptions against your resume with qualification fit breakdown.' },
-  { icon: Target, tint: 'bg-tint-green', title: 'Match scores and fit summaries', body: 'See how a posting fits your resume before you spend time on it.' },
-  { icon: FileText, tint: 'bg-tint-lavender', title: 'Tailored resumes', body: 'A resume rewritten for each job you pick, from your own experience, then refined by asking the AI in plain words.' },
-  { icon: Mail, tint: 'bg-tint-pink', title: 'Cover letters, referrals, answers and outreach', body: 'Cover letters, cold emails, referral requests and extension answers, grounded in your profile.' },
-  { icon: Send, tint: 'bg-tint-blue', title: 'Instant Telegram alerts', body: 'A message when a new job matches your profile. Matches are checked every couple of minutes.' },
+  { icon: Target, tint: 'bg-tint-green', title: 'Rank every job in your location (no cap)', body: 'Score every active match across your location instead of stopping at Free’s best 500 matches, plus on-demand ranking for extra countries.' },
+  { icon: Sparkles, tint: 'bg-tint-yellow', title: 'Full AI workflow with 200 credits', body: '20× Free’s monthly allowance for deep AI reviews, match scores and qualification fit breakdowns across your whole shortlist.' },
+  { icon: FileText, tint: 'bg-tint-lavender', title: 'Tailored resumes & interactive chat edits', body: 'Rewrite your resume for each posting from your experience, refine via AI chat, and store up to 30 tailored drafts for 90 days (vs 5 on Free).' },
+  { icon: Mail, tint: 'bg-tint-pink', title: 'Cover letters, referrals, outreach & answers at scale', body: 'Generate cover letters, cold emails, referral requests and extension answers grounded in your profile without running out after a few tries.' },
+  { icon: Send, tint: 'bg-tint-blue', title: 'Instant Telegram alerts + daily email digest', body: 'Real-time Telegram alerts when new matches arrive (checked every couple of minutes) plus optional daily or weekly email digests.' },
 ];
 
 /** Accent per action; an action the API adds later falls back to the sparkle. */
@@ -130,10 +130,10 @@ function PricingPlans() {
     ['Search and filter every indexed job', <Tick key="f-search" />, <Tick key="pr-search" />],
     ['Pipeline and follow-up reminders on every device', <Tick key="f-pipe" />, <Tick key="pr-pipe" />],
     ['Autofill in the browser extension', <Tick key="f-auto" />, <Tick key="pr-auto" />],
-    ['Ranking depth (scored once, stored, instant after)', 'Your best 1,000 matches', 'Every job in your location, no cap'],
-    ['AI credits', `${n(planCredits.free)} a month`, `${n(total)} for ${days} days`],
-    ['Match scores, tailored resumes, drafts and answers', 'Only what your credits cover', 'Across all your credits'],
-    ['Instant Telegram alerts for new matches, checked every couple of minutes', <No key="f-alert" />, <Tick key="pr-alert" />],
+    ['Match ranking depth', 'Best 500 matches', 'Every job in your location (no cap)'],
+    ['AI credits', `${n(planCredits.free)} / month`, `${n(total)} for ${days} days`],
+    ['AI tools (review, match scores, tailored resumes, cover letters & answers)', `Try with ${n(planCredits.free)} monthly credits`, `Full workflow with ${n(total)} credits`],
+    ['Alerts & Digest', 'Web badge counts only', 'Instant Telegram alerts + daily email digest'],
   ];
 
   return (
@@ -170,7 +170,7 @@ function PricingPlans() {
             </div>
 
             <p className="mt-3 text-sm text-muted-foreground">
-              Everything that does not use AI, free forever, plus <span className="text-foreground">{n(planCredits.free)} AI credits</span> every month to try match scores and drafts.
+              Everything that does not use AI, free forever, plus <span className="text-foreground">{n(planCredits.free)} AI credits</span> every month to try AI review, match scores, tailored resumes and drafts.
             </p>
 
             <div className="mt-6">
@@ -198,15 +198,15 @@ function PricingPlans() {
                 <Tick /> {n(planCredits.free)} AI credits a month
               </li>
               <li className="flex items-center gap-2 text-foreground">
-                <Tick /> Rank your best 1,000 matches
+                <Tick /> Rank your best 500 matches
               </li>
               <li className="flex items-center gap-2 text-muted-foreground">
-                <No /> No Telegram alerts or email digest (paid)
+                <No /> Web badge counts only (Telegram alerts &amp; digest on Pro)
               </li>
             </ul>
 
             <ul className="mt-6 space-y-2 border-t border-border pt-5 text-sm text-muted-foreground">
-              <li className="flex gap-2"><ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />No credit card required to start. Your account and data stay on every device, free. Alerts and the digest are the paid extras.</li>
+              <li className="flex gap-2"><ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />No credit card required to start. Your account and data stay on every device, free. Uncapped ranking, 200 credits and alerts are on Pro.</li>
             </ul>
           </section>
 
@@ -230,14 +230,17 @@ function PricingPlans() {
                 <Button asChild variant="primary" size="lg" className="w-full sm:w-auto"><Link to={to}>{!session ? 'Sign in to get Pro' : onPlus ? 'Upgrade to Pro' : 'Get Pro'}</Link></Button>
               )}
             </div>
-            <ul className="mt-6 space-y-3 border-t border-border pt-5" aria-label="What Pro adds">
-              {PRO_FEATURES.map(({ icon: Icon, tint, title, body }) => (
-                <li key={title} className="flex gap-3">
-                  <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-sm text-foreground ${tint}`}><Icon className="size-4" /></span>
-                  <span className="text-sm"><span className="block font-medium text-foreground">{title}</span><span className="block text-muted-foreground">{body}</span></span>
-                </li>
-              ))}
-            </ul>
+            <div className="mt-6 border-t border-border pt-5">
+              <p className="mb-3 text-sm font-medium text-foreground">Everything in Free, plus:</p>
+              <ul className="space-y-3" aria-label="What Pro adds">
+                {PRO_FEATURES.map(({ icon: Icon, tint, title, body }) => (
+                  <li key={title} className="flex gap-3">
+                    <span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-sm text-foreground ${tint}`}><Icon className="size-4" /></span>
+                    <span className="text-sm"><span className="block font-medium text-foreground">{title}</span><span className="block text-muted-foreground">{body}</span></span>
+                  </li>
+                ))}
+              </ul>
+            </div>
             <ul className="mt-6 space-y-2 border-t border-border pt-5 text-sm text-muted-foreground">
               <li className="flex gap-2"><ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />Paid securely through Razorpay (UPI, cards, netbanking). We never see or store your card.</li>
               <li className="flex gap-2"><Receipt aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-dot-blue" />The price is the whole amount, and every payment comes with a receipt.</li>
@@ -337,12 +340,12 @@ function PricingPlans() {
       {/* Compare table */}
       <div className="[&>section]:mb-0"><Section title="Free and Pro, side by side" id="compare">
         <div className="overflow-x-auto rounded-md border border-border bg-card">
-          <table className="w-full min-w-[24rem] text-sm">
+          <table className="w-full min-w-[30rem] text-sm">
             <thead>
               <tr className="border-b border-border text-left text-muted-foreground">
                 <th scope="col" className="px-4 py-3 font-medium"><span className="sr-only">Feature</span></th>
-                <th scope="col" className="w-24 bg-tint-blue px-3 py-3 font-medium text-foreground sm:w-36">Free</th>
-                <th scope="col" className="w-24 bg-tint-lavender px-3 py-3 font-medium text-foreground sm:w-36">Pro</th>
+                <th scope="col" className="w-36 bg-tint-blue px-3 py-3 font-medium text-foreground sm:w-52">Free</th>
+                <th scope="col" className="w-40 bg-tint-lavender px-3 py-3 font-medium text-foreground sm:w-64">Pro</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
