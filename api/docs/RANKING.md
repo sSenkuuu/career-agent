@@ -13,7 +13,7 @@ Each signed-in user has one stored list of jobs scored against their profile. `G
 | Plan | Depth (`scan`) | What is scored |
 |---|---|---|
 | Plus (legacy pass, no longer sold) | `candidates` | The newest `RANK_CANDIDATES` (3,000) jobs in scope whose skills overlap the profile's, plus the newest 3,000 whose title matches the target roles or skills (about 5,000 after the union); the best 5,000 by score are kept. The old `skill_overlap` mode, same SQL conditions. |
-| Free | `basic` | The same pools at a fifth of the size (600 each); the best 1,000 by score are kept (`depthCap`). |
+| Free | `basic` | The same pools at a fifth of the size (600 each); the best 500 by score are kept (`depthCap`). |
 | Pro | `full` | Every active job in scope (about 350,000 on the live corpus), walked in `(created_at, id)` batches of `RANK_BATCH` (5,000). |
 
 The scorer is the same for both (`matchScore` on title, skills, years, seniority). The embedding-similarity bonus (up to +10 points) is on for every plan; it only orders rows that already cleared the base score and never gates one. `skills_missing` never lists skills.json entries typed `other` (mentoring, leadership, UX design...): they still count when matched, but are not shown as gaps.

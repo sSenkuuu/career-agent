@@ -416,7 +416,7 @@ function SuggestedCompaniesEmptyState({
         <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
           Suggested companies to follow
         </h4>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {suggested.map((c) => (
             <div
               key={c.name}
@@ -428,6 +428,7 @@ function SuggestedCompaniesEmptyState({
                   <Link
                     to={`/jobs?${new URLSearchParams({ company: c.name })}`}
                     className="block font-medium text-sm text-foreground hover:underline truncate focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground"
+                    title={c.name}
                   >
                     {c.name}
                   </Link>
@@ -436,7 +437,7 @@ function SuggestedCompaniesEmptyState({
                   </span>
                 </div>
               </div>
-              <FollowButton company={c.name} size="sm" variant="button" className="shrink-0" />
+              <FollowButton company={c.name} size="sm" variant="button" compact className="shrink-0" />
             </div>
           ))}
         </div>

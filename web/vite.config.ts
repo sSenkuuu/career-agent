@@ -2,9 +2,27 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { loadEnv, type Plugin, type ProxyOptions } from 'vite'
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+function readPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version?: string }
+    return pkg.version?.trim() || '0.1.1'
+  } catch {
+    return '0.1.1'
+  }
+}
+
+function readGitCommit(): string {
+  try {
+    return execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+  } catch {
+    return ''
+  }
+}
 
 // VITE_APP_MODE=selfhosted: the build that runs on someone's own machine (Dockerfile.selfhost). Nothing of the hosted site leaks into it:
 // no third-party origins in the head, no crawler files, no service worker, no Pages headers.
@@ -57,7 +75,14 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   const jwt = env.VITE_DEV_JWT ?? ''
   const target = process.env.VITE_API_TARGET || env.VITE_API_TARGET || undefined
+  const appVersion = (process.env.VITE_APP_VERSION || process.env.APP_VERSION || env.VITE_APP_VERSION || readPackageVersion()).trim()
+  const rawCommit = (process.env.VITE_APP_COMMIT || env.VITE_APP_COMMIT || process.env.CF_PAGES_COMMIT_SHA || process.env.GITHUB_SHA || readGitCommit()).trim()
+  const appCommit = rawCommit.slice(0, 7)
   return {
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+    __APP_COMMIT__: JSON.stringify(appCommit),
+  },
   plugins: [
     react(),
     tailwindcss(),

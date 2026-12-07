@@ -113,4 +113,10 @@ test('Open to filters postings in the browser for older APIs', () => {
 test('countLine never undercounts loaded rows and says what the depth means', () => {
   assert.equal(countLine(40, { loaded: 61 }, 'matches'), '61 matches');
   assert.equal(countLine(1000, { capped: true, depth: 100 }, 'jobs'), '1,000+ jobs, showing the first 100, refine your search to narrow it');
+  assert.equal(
+    countLine(13787, { estimated: true, depth: 100, searchMs: 240 }, 'jobs, newest first'),
+    'About 13,787 jobs, newest first (240ms), showing the first 100, refine your search to narrow it'
+  );
+  assert.equal(countLine(42, { searchMs: 1250 }, 'matches'), '42 matches (1.25s)');
+  assert.equal(countLine(10, { searchMs: 0 }, 'jobs'), '10 jobs (1ms)');
 });

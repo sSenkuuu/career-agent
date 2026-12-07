@@ -163,7 +163,7 @@ To avoid runtime scoring latency on interactive listing views, rankings are prec
 
 | Plan | Scan mode | Ingestion depth | Storage cap | Description |
 | --- | --- | --- | --- | --- |
-| Free | `basic` | 600 skills + 600 title candidates | 1,000 rows | Scores the newest 1,200 matching candidates. |
+| Free | `basic` | 600 skills + 600 title candidates | 500 rows | Scores the newest 1,200 matching candidates, keeping the best 500. |
 | Plus | `candidates` | 3,000 skills + 3,000 title candidates | 5,000 rows | Scores the newest 6,000 matching candidates (about 5k distinct). |
 | Pro | `full` | The entire active corpus | up to `RANK_STORE_MAX` (default 10,000) | Exhaustive batch scan across all active jobs in the target scope. |
 

@@ -5,10 +5,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { Privacy, Terms, Refund, Shipping, Contact } from '../pages/Legal';
 import { About } from '../pages/About';
+import { Changelog } from '../pages/Changelog';
 import { Methodology } from '../pages/Methodology';
 import { routeConfig } from '../lib/routeMeta';
 
-const PAGES = { '/privacy': Privacy, '/terms': Terms, '/refund': Refund, '/shipping': Shipping, '/contact': Contact, '/about': About, '/methodology': Methodology };
+const PAGES = { '/privacy': Privacy, '/terms': Terms, '/refund': Refund, '/shipping': Shipping, '/contact': Contact, '/about': About, '/changelog': Changelog, '/methodology': Methodology };
 
 export const LEGAL_PATHS = Object.keys(PAGES) as (keyof typeof PAGES)[];
 

@@ -5,6 +5,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+ARG APP_VERSION=""
+ARG GIT_COMMIT_HASH=""
+ENV VITE_APP_VERSION=$APP_VERSION
+ENV VITE_APP_COMMIT=$GIT_COMMIT_HASH
 RUN npm run build:selfhost
 
 FROM nginxinc/nginx-unprivileged:stable-alpine

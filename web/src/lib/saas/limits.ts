@@ -21,6 +21,14 @@ export const KIND_OF: Record<string, keyof typeof CREDIT_WEIGHTS> = {
 };
 /** Credits, to the quarter: 0.25, 2, 12.5. */
 export const credits = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+/** Credits spent to evaluate `count` jobs in batches of 20 (1 job uses `evaluate`; 2–20 use `evaluate_bulk`). */
+export function evaluateCreditCost(count: number, weights: Pick<typeof CREDIT_WEIGHTS, 'evaluate' | 'evaluate_bulk'> = CREDIT_WEIGHTS): number {
+  const n = Math.max(0, Math.floor(count));
+  if (n === 0) return 0;
+  const full = Math.floor(n / 20);
+  const rem = n % 20;
+  return full * weights.evaluate_bulk + (rem === 0 ? 0 : rem === 1 ? weights.evaluate : weights.evaluate_bulk);
+}
 /** "2 job evaluations · 2 drafts · 2 per tailored resume · 4 extension answers": what one credit buys. */
 export function creditBuys(w: Partial<typeof CREDIT_WEIGHTS> = CREDIT_WEIGHTS): string {
   const x = { ...CREDIT_WEIGHTS, ...w };
@@ -168,7 +176,11 @@ export function limitInfo(status: number, body: LimitBody, plan: Plan = 'free', 
   }
   if (status === 429 && body.code === 'ai_limit') {
     const resets = resetPhrase(body.resets_at, now);
-    const what = /month/i.test(String(body.scope ?? '')) ? 'this month’s AI budget' : 'today’s AI limit for this feature';
+    const scope = String(body.scope ?? '');
+    if (/minute/i.test(scope)) {
+      return { kind: 'ai_limit', upgrade: false, message: `Too many AI requests in a minute. Try again ${resets || 'shortly'}.` };
+    }
+    const what = /month/i.test(scope) ? 'this month’s AI budget' : 'today’s AI limit for this feature';
     return { kind: 'ai_limit', upgrade: false, message: `You have used ${what}. It resets ${resets || 'soon'}.` };
   }
   if (status === 503 && body.code === 'ai_paused') {

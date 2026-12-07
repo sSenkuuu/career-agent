@@ -13,6 +13,7 @@ test('each public page is its own canonical on the site origin', () => {
   assert.equal(canonicalUrl(SITE, '/companies/', ''), 'https://careeragent.fyi/companies');
   for (const p of ['analytics', 'open', 'status']) assert.equal(canonicalUrl(SITE, `/${p}`, '?city=Pune'), `https://careeragent.fyi/${p}`);
   assert.equal(canonicalUrl(SITE, '/about', ''), 'https://careeragent.fyi/about');
+  assert.equal(canonicalUrl(SITE, '/changelog', ''), 'https://careeragent.fyi/changelog');
   // The static article pages (scripts/build-content.mjs) declare these same URLs.
   assert.equal(canonicalUrl(SITE, '/help/', ''), 'https://careeragent.fyi/help');
   assert.equal(canonicalUrl(SITE, '/blog/some-post', ''), 'https://careeragent.fyi/blog/some-post');

@@ -97,7 +97,9 @@ the page, so none of them is a secret.
 
 It ships with every release: `release.yml` runs its tests and attaches a sideload zip (keeps the pinned signing key) and a
 store zip (no key) plus `SHA256SUMS` to the release. Bump `version` in `extension/package.json` when the extension changed
-(the store needs a higher number each upload). Upload the store zip to the browser store by hand.
+(the store needs a higher number each upload). When `release.yml` is dispatched by hand with `submit_to_store` enabled, it
+uploads the store zip and submits it to the Chrome Web Store via CWS API v2 (`CHROME_API_VERSION=v2`); otherwise upload
+the store zip in the developer dashboard by hand.
 
 ## One-time setup (repository owner)
 
@@ -114,3 +116,10 @@ Names only; set the values in the repository settings.
 
 - `PUBLISH_IMAGES`: `true` turns on `images.yml`. **Image publishing is off until it is set** (grant package access
   first, see above).
+
+**Secrets** (optional; `release.yml` skips Chrome Web Store upload cleanly when any of these are unset)
+
+- `CHROME_EXTENSION_ID`: Chrome Web Store item ID.
+- `CHROME_PUBLISHER_ID`: Chrome Web Store publisher ID (from the Developer Dashboard URL).
+- `CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL`: Google Cloud service account `client_email` granted Chrome Web Store publish access.
+- `CHROME_SERVICE_ACCOUNT_PRIVATE_KEY`: matching service account `private_key` PEM from the JSON key file.

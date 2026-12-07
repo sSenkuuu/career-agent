@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import { Wordmark } from './Logo';
+import { getBuildInfo } from '../lib/buildInfo';
 import { HOSTED, SELFHOST } from '../lib/mode';
 
 /** The self-host front door: compose file, docs, licence and privacy notes live there. */
@@ -12,6 +13,20 @@ const LEGAL = [
   { to: '/contact', label: 'Contact' },
 ] as const;
 
+function BuildTag() {
+  const { version, commit } = getBuildInfo();
+  const label = commit ? `v${version} · ${commit}` : `v${version}`;
+  return (
+    <Link
+      to="/changelog"
+      title={commit ? `Build v${version} (${commit}) — View changelog` : `Version v${version} — View changelog`}
+      className="inline-flex items-center font-mono text-[11px] text-muted-foreground/80 transition-colors hover:text-foreground max-lg:min-h-11 sm:ml-auto"
+    >
+      {label}
+    </Link>
+  );
+}
+
 /** The site's links, in one order, for both footers. */
 function FooterLinks() {
   const hosted = HOSTED;
@@ -22,9 +37,11 @@ function FooterLinks() {
         <Wordmark />
         <a href={FRONT_DOOR} target="_blank" rel="noopener noreferrer" className={item}>Source</a>
         <a href="https://careeragent.fyi/docs" target="_blank" rel="noopener noreferrer" className={item}>Docs</a>
+        <Link to="/changelog" className={item}>Changelog</Link>
         <a href={`${FRONT_DOOR}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer" className={item}>AGPL-3.0</a>
         <a href={`${FRONT_DOOR}/blob/main/PRIVACY.md`} target="_blank" rel="noopener noreferrer" className={item}>Privacy</a>
         <a href={`${FRONT_DOOR}/issues`} target="_blank" rel="noopener noreferrer" className={item}>Issues</a>
+        <BuildTag />
       </>
     );
   }
@@ -37,8 +54,10 @@ function FooterLinks() {
       <Link to="/about" className={item}>About</Link>
       {LEGAL.map((l) => <Link key={l.to} to={l.to} className={item}>{l.label}</Link>)}
       <Link to="/status" className={item}>Status</Link>
+      <Link to="/changelog" className={item}>Changelog</Link>
       {hosted && <a href={FRONT_DOOR} target="_blank" rel="noopener noreferrer" className={item}>GitHub</a>}
       {hosted && <a href="https://discord.gg/NC8DDrZNn" target="_blank" rel="noopener noreferrer" className={item}>Discord</a>}
+      <BuildTag />
     </>
   );
 }

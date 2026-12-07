@@ -13,11 +13,12 @@ interface FollowButtonProps {
   company: string;
   variant?: 'button' | 'link';
   size?: 'sm' | 'md' | 'lg';
+  compact?: boolean;
   className?: string;
 }
 
 /** Follow / Following toggle for a company. Hidden on an API without follows. */
-export function FollowButton({ company, variant = 'button', size = 'lg', className }: FollowButtonProps) {
+export function FollowButton({ company, variant = 'button', size = 'lg', compact = false, className }: FollowButtonProps) {
   const { session } = useAuth();
   const toast = useToast();
   const signedIn = useSignedInAction();
@@ -48,6 +49,7 @@ export function FollowButton({ company, variant = 'button', size = 'lg', classNa
   });
 
   const label = existing ? `Following ${company}. Click to unfollow` : `Follow ${company}`;
+  const text = existing ? 'Following' : compact ? 'Follow' : `Follow ${company}`;
 
   if (variant === 'link') {
     return (
@@ -65,7 +67,7 @@ export function FollowButton({ company, variant = 'button', size = 'lg', classNa
         )}
       >
         {existing ? <Check className="size-3 text-success" aria-hidden="true" /> : <Plus className="size-3" aria-hidden="true" />}
-        <span>{existing ? 'Following' : `Follow ${company}`}</span>
+        <span>{text}</span>
       </button>
     );
   }
@@ -82,7 +84,7 @@ export function FollowButton({ company, variant = 'button', size = 'lg', classNa
       className={cn('shrink-0', className)}
     >
       {existing ? <Check className="size-4 text-success" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
-      <span className="truncate max-w-[200px]">{existing ? 'Following' : `Follow ${company}`}</span>
+      <span className="truncate max-w-[200px]">{text}</span>
     </Button>
   );
 }

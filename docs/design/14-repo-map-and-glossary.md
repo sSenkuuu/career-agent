@@ -52,7 +52,7 @@ flowchart TD
 | Job group | One posting repeated per location, grouped by `jobs.group_id`. | `api/migrations/0032_job_groups.sql` |
 | Embedding | Vector per active job in `job_embeddings`; the default local model is `nomic-embed-text` via Ollama. | `api/src/saas/embed.ts` |
 | Rank store | Precomputed per-user scores in `user_rank_scores`, built by the rank worker and swapped in by version. | `api/src/saas/rank-worker.ts`; Flow 10 |
-| Depth | How many scores a plan stores: basic 1,000, candidates 5,000, full up to `RANK_STORE_MAX`. | `api/src/saas/rank-store.ts` |
+| Depth | How many scores a plan stores: basic 500, candidates 5,000, full up to `RANK_STORE_MAX`. | `api/src/saas/rank-store.ts` |
 | Credit | Unit of AI usage, counted in quarters; each AI feature has its own weight. | `api/src/saas/credits.ts`; page 04b |
 | Pass | One-time 30-day paid plan (Plus or Pro). | `api/src/saas/pricing.ts` |
 | Node token | `cant_` token a self-hosted node sends as `x-node-token`. | `api/src/saas/nodeTokens.ts` |

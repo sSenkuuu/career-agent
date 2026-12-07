@@ -488,4 +488,73 @@ describe('applyPlan: full alignment mode, addSkills and profileText', () => {
     expect(applied.skills).toEqual(['Kubernetes', 'Go', 'TypeScript', 'Postgres', 'Docker']);
     expect(applied.edits.some((e) => e.kind === 'rewrite')).toBe(true);
   });
+
+  it('LaTeX full mode edits formatted summary, 2-arg \\resumeItem descriptions, inline macros, and Technical Skills', () => {
+    const texDoc = String.raw`\documentclass[11pt]{article}
+\newcommand{\resumeItem}[2]{\item\small{\textbf{#1:} #2}}
+\begin{document}
+\section*{\textbf{Summary}}
+Backend engineer building \textbf{billing} systems. \\
+\vspace{-4pt}
+
+\section{Technical Skills}
+\begin{itemize}[leftmargin=0.15in, label={}]
+  \small{\item{
+    \textbf{Languages}{: Python, TypeScript} \\
+    \textbf{Frameworks}{: Fastify, React}
+  }}
+\end{itemize}
+
+\section{Experience}
+\begin{itemize}
+  \resumeItem{Billing Engine}{Built \textsc{REST} services in \textbf{TypeScript} and Postgres for billing.}
+  \resumeItem{Caching}{Cut p95 latency 40\% using Redis \textendash{} reliable production deployment.}
+\end{itemize}
+\end{document}`;
+    const parsed = latexOutline(texDoc);
+    expect(parsed.outline.summary).toBe('Backend engineer building billing systems.');
+    expect(parsed.outline.summaryFixed).toBeUndefined();
+    expect(parsed.outline.skills).toEqual(['Python', 'TypeScript', 'Fastify', 'React']);
+    expect(parsed.outline.groups[0].units.map((u) => ({ text: u.text, fixed: Boolean(u.fixed) }))).toEqual([
+      { text: 'Built REST services in TypeScript and Postgres for billing.', fixed: false },
+      { text: 'Cut p95 latency 40% using Redis reliable production deployment.', fixed: false },
+    ]);
+
+    const applied = applyPlan(parsed.outline, {
+      summary: 'Payments backend engineer building billing systems in TypeScript.',
+      skills: ['TypeScript', 'Redis', 'Postgres', 'Python', 'Fastify', 'React'],
+      rewrite: {
+        'g1.1': 'Designed scalable REST APIs in TypeScript and Postgres for billing.',
+        'g1.2': 'Reduced p95 latency 40% using Redis across reliable production systems.',
+      },
+    }, { source: latexToText(texDoc), jd: 'Payments backend engineer REST APIs TypeScript Redis Postgres' }, { mode: 'full', addSkills: ['Docker'] });
+
+    expect(applied.rejected).toEqual([]);
+    const out = applyLatex(texDoc, parsed, applied);
+    expect(out).toContain('\\section*{\\textbf{Summary}}');
+    expect(out).toContain('Payments backend engineer building \\textbf{billing} systems in TypeScript.');
+    expect(out).toContain('\\resumeItem{Billing Engine}{Designed scalable REST APIs in \\textbf{TypeScript} and Postgres for billing.}');
+    expect(out).toContain('\\resumeItem{Caching}{Reduced p95 latency 40\\% using Redis across reliable production systems.}');
+    expect(out).toContain('\\textbf{Languages}{: TypeScript, Python}');
+    expect(out).toContain('\\textbf{Frameworks}{: Fastify, React, Redis, Postgres, Docker}');
+    expect(out).not.toMatch(/\\textbf\{[^}]*\\textbf\{/);
+    expect(latexProblem(out)).toBeNull();
+  });
+
+  it('LaTeX Skills section with no \\item (resumeToLatex / classic style) extracts and splices skills cleanly', () => {
+    const texDoc = resumeToLatex({
+      ...base,
+      skills: ['TypeScript', 'Postgres'],
+      experience: [{ company: 'Acme', title: 'Engineer', start: '2020-01', end: 'Present', bullets: ['Built REST services with Redis and Docker in production.'] }],
+    });
+    const parsed = latexOutline(texDoc);
+    expect(parsed.outline.skills).toEqual(['TypeScript', 'Postgres']);
+    const applied = applyPlan(parsed.outline, {
+      skills: ['Redis', 'Docker', 'TypeScript', 'Postgres'],
+    }, { source: latexToText(texDoc), jd: 'Redis Docker TypeScript' }, { mode: 'full' });
+    const out = applyLatex(texDoc, parsed, applied);
+    expect(out).toContain('Redis, Docker, TypeScript, Postgres');
+    expect(latexProblem(out)).toBeNull();
+  });
 });
+

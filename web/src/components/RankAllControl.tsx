@@ -35,9 +35,10 @@ export function RankAllControl({ mode, onReady, onRanked, country, countryName, 
     };
   }, []);
 
+  const userId = session?.user?.id;
   // Check initial status on mount for signed-in users (resumes running poll if build in progress)
   useEffect(() => {
-    if (!session) return;
+    if (!userId) return;
     let active = true;
     saas()
       .rankAllStatus()
@@ -52,7 +53,7 @@ export function RankAllControl({ mode, onReady, onRanked, country, countryName, 
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [userId]);
 
   // While running (or refreshing): paused when the tab is hidden, backed off, capped. Home already polls a running
   // extra-country ranking, so this one stays quiet then.
@@ -80,7 +81,7 @@ export function RankAllControl({ mode, onReady, onRanked, country, countryName, 
       ) : country ? (
         <span role="status" className="text-xs text-muted-foreground">
           {status?.scan === 'candidates' || status?.scan === 'basic'
-            ? <>{countryName}: ranking covers your best {status.scan === 'basic' ? '1,000' : '5,000'} matches. <Link to="/pricing" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">Pro ranks every job</Link></>
+            ? <>{countryName}: ranking covers your best {status.scan === 'basic' ? '500' : '5,000'} matches. <Link to="/pricing" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">Pro ranks every job</Link></>
             : `${countryName}: every job ranked`}
         </span>
       ) : status?.state === 'running' || status?.refreshing ? (
@@ -90,7 +91,7 @@ export function RankAllControl({ mode, onReady, onRanked, country, countryName, 
           {status?.scan === 'full'
             ? 'Ranked: every job in your location'
             : status?.scan === 'candidates' || status?.scan === 'basic'
-              ? <>Ranking covers your best {status.scan === 'basic' ? '1,000' : '5,000'} matches. <Link to="/pricing" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">Pro ranks every job</Link></>
+              ? <>Ranking covers your best {status.scan === 'basic' ? '500' : '5,000'} matches. <Link to="/pricing" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">Pro ranks every job</Link></>
               : 'Ranked: your best matches'}
         </span>
       ) : null}

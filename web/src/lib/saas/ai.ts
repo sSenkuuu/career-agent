@@ -16,9 +16,17 @@ export type AiGateReason = 'signin' | 'upgrade' | 'credits' | 'limit' | 'paused'
 
 export class AiGateError extends Error {
   reason: AiGateReason;
-  constructor(reason: AiGateReason, message: string) {
+  status?: number;
+  code?: string;
+  scope?: string;
+  resetsAt?: string;
+  constructor(reason: AiGateReason, message: string, meta?: { status?: number; code?: string; scope?: string; resetsAt?: string }) {
     super(message);
     this.reason = reason;
+    this.status = meta?.status;
+    this.code = meta?.code;
+    this.scope = meta?.scope;
+    this.resetsAt = meta?.resetsAt;
   }
 }
 
@@ -44,20 +52,23 @@ async function meter<T extends { creditsLeft: number }>(feature: Allowance, call
 /** The API's gate statuses as an AiGateError; anything else as it was. */
 function gateError(e: unknown, feature: Allowance): unknown {
   if (!(e instanceof ApiError)) return e;
-  if (e.status === 401) return new AiGateError('signin', 'Sign in to use AI features.');
-  if (e.status === 403) return new AiGateError('upgrade', e.message);
+  const code = typeof e.body.code === 'string' ? e.body.code : undefined;
+  const scope = typeof e.body.scope === 'string' ? e.body.scope : undefined;
+  const resetsAt = typeof (e.body.resets_at ?? e.body.resetsAt) === 'string' ? String(e.body.resets_at ?? e.body.resetsAt) : undefined;
+  if (e.status === 401) return new AiGateError('signin', 'Sign in to use AI features.', { status: 401 });
+  if (e.status === 403) return new AiGateError('upgrade', e.message, { status: 403, code });
   if (e.status === 402) {
     // out_of_credits carries what is left of the pool (a tailored resume can need more than is left); an older
     // API's allowance_exhausted names the feature that ran out.
     const info = limitInfo(402, e.body, BETA_FREE ? 'beta' : currentPlan());
     setCreditsLeft(typeof e.body.left === 'number' ? e.body.left : 0, (e.body.feature as Allowance | undefined) ?? feature);
-    if (info && !info.upgrade) return new AiGateError('limit', info.message);
+    if (info && !info.upgrade) return new AiGateError('limit', info.message, { status: 402, code, resetsAt });
     upgradeReason = info?.message ?? '';
-    return new AiGateError('credits', info?.message ?? e.message);
+    return new AiGateError('credits', info?.message ?? e.message, { status: 402, code, resetsAt });
   }
-  // 429 ai_limit (daily or monthly cap, with resets_at) and 503 ai_paused: a plain message, no upgrade dialog.
+  // 429 ai_limit (daily, minute or monthly cap, with resets_at) and 503 ai_paused: a plain message, no upgrade dialog.
   const limit = limitInfo(e.status, e.body, BETA_FREE ? 'beta' : undefined);
-  return limit ? new AiGateError(limit.kind === 'ai_paused' ? 'paused' : 'limit', limit.message) : e;
+  return limit ? new AiGateError(limit.kind === 'ai_paused' ? 'paused' : 'limit', limit.message, { status: e.status, code, scope, resetsAt }) : e;
 }
 
 /** Drops the fields the AI routes must not see (see AiProfile). */
