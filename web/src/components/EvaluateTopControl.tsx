@@ -55,17 +55,18 @@ export function EvaluateTopControl({ filters, onBatch, className }: { filters: F
         aria-expanded={open}
         disabled={busy}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-7 max-sm:h-8 items-center gap-1 whitespace-nowrap rounded-xs border border-border-strong bg-card px-2 max-sm:px-2.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+        className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-xs border border-border-strong bg-card px-2 text-xs font-medium text-foreground hover:bg-muted cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
       >
-        <Sparkles className="size-3 text-primary-text" aria-hidden="true" />
-        <span>{busy ? 'Evaluating…' : 'Evaluate top'}</span>
-        <ChevronDown className="size-3 text-muted-foreground" aria-hidden="true" />
+        <Sparkles className="size-3 text-primary-text shrink-0" aria-hidden="true" />
+        <span className="sm:hidden">{busy ? 'Scoring…' : 'Evaluate'}</span>
+        <span className="hidden sm:inline">{busy ? 'Evaluating…' : 'Evaluate top'}</span>
+        <ChevronDown className="size-3 text-muted-foreground shrink-0" aria-hidden="true" />
       </button>
       {open && (
         <div
           role="dialog"
           aria-label="Evaluate top jobs"
-          className="absolute left-0 top-full z-30 mt-1.5 w-64 max-w-[calc(100vw-2.5rem)] rounded-md border border-border bg-popover p-3 text-xs shadow-lg sm:left-auto sm:right-0 lg:left-0 lg:right-auto"
+          className="absolute right-0 top-full z-30 mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-3 text-xs shadow-lg lg:left-0 lg:right-auto"
         >
           <form
             onSubmit={(e) => {

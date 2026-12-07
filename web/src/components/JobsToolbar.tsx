@@ -335,7 +335,7 @@ export function JobsToolbar({
         onClick={() => inputRef.current?.focus()}
         ref={formRef}
         className={cn(
-          'flex min-h-11 min-w-0 flex-1 overflow-hidden items-center gap-1.5 max-sm:flex-wrap max-sm:py-1.5 min-[1280px]:min-h-9 rounded-md border border-border-strong bg-card px-2.5 sm:px-3 cursor-text transition-colors',
+          'flex min-h-9 sm:min-h-11 min-w-0 flex-1 overflow-hidden items-center gap-1.5 max-sm:flex-wrap max-sm:py-0.5 min-[1280px]:min-h-9 rounded-md border border-border-strong bg-card px-2.5 sm:px-3 cursor-text transition-colors',
           'focus-within:border-foreground focus-within:ring-2 focus-within:ring-foreground/10'
         )}
       >
@@ -400,7 +400,7 @@ export function JobsToolbar({
               inputRef.current?.focus();
             }}
             aria-label="Clear search"
-            className="inline-flex rounded-sm p-1 text-muted-foreground hover:text-foreground cursor-pointer max-sm:-mr-1.5 max-sm:size-9 max-sm:items-center max-sm:justify-center"
+            className="inline-flex rounded-sm p-1 text-muted-foreground hover:text-foreground cursor-pointer max-sm:-mr-1 max-sm:size-7 max-sm:items-center max-sm:justify-center"
           >
             <X className="size-4" />
           </button>
@@ -509,7 +509,7 @@ export function JobsToolbar({
           aria-haspopup="dialog"
           aria-label={filterCount ? `Filters, ${filterCount} applied` : 'Filters'}
           onClick={() => setFiltersOpen(true)}
-          className="inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs border border-foreground px-3 text-sm font-medium text-foreground hover:bg-muted cursor-pointer min-[1280px]:h-9"
+          className="inline-flex h-9 sm:h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xs border border-foreground px-2.5 sm:px-3 text-sm font-medium text-foreground hover:bg-muted cursor-pointer min-[1280px]:h-9"
         >
           <SlidersHorizontal className="size-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">Filters</span>
@@ -521,7 +521,7 @@ export function JobsToolbar({
   );
 
   return (
-    <div className="shrink-0 space-y-3">
+    <div className="shrink-0 space-y-2 sm:space-y-3">
       {slot ? createPortal(searchRow, slot) : searchRow}
 
       {action && <div className="flex items-center justify-end gap-3 text-xs text-muted-foreground">{action}</div>}

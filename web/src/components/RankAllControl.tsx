@@ -82,18 +82,21 @@ export function RankAllControl({ mode, onReady, onRanked, country, countryName, 
         <span role="status" className="text-xs text-muted-foreground">
           {status?.scan === 'candidates' || status?.scan === 'basic'
             ? <>{countryName}: ranking covers your best {status.scan === 'basic' ? '500' : '5,000'} matches. <Link to="/pricing" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">Pro ranks every job</Link></>
-            : `${countryName}: every job ranked`}
+            : <span className="hidden sm:inline">{countryName}: every job ranked</span>}
         </span>
       ) : status?.state === 'running' || status?.refreshing ? (
         <Progress label={status.refreshing ? `Updating your ranking${status.progress?.scanned ? `: ${status.progress.scanned.toLocaleString('en-IN')}${status.progress.total_estimate ? ` of ~${status.progress.total_estimate.toLocaleString('en-IN')}` : ''} jobs` : ''}` : rankAllProgressText(status.progress)} progress={status.progress} />
       ) : isExact ? (
-        <span role="status" className="text-xs text-muted-foreground">
-          {status?.scan === 'full'
-            ? 'Ranked: every job in your location'
-            : status?.scan === 'candidates' || status?.scan === 'basic'
-              ? <>Ranking covers your best {status.scan === 'basic' ? '500' : '5,000'} matches. <Link to="/pricing" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">Pro ranks every job</Link></>
-              : 'Ranked: your best matches'}
-        </span>
+        status?.scan === 'candidates' || status?.scan === 'basic' ? (
+          <span role="status" className="text-xs text-muted-foreground">
+            Ranking covers your best {status.scan === 'basic' ? '500' : '5,000'} matches.{' '}
+            <Link to="/pricing" className="text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground">Pro ranks every job</Link>
+          </span>
+        ) : (
+          <span role="status" className="hidden sm:inline text-xs text-muted-foreground">
+            {status?.scan === 'full' ? 'Ranked: every job in your location' : 'Ranked: your best matches'}
+          </span>
+        )
       ) : null}
     </div>
   );

@@ -9,14 +9,16 @@ All notable changes to CareerAgent's server stack (api, web app, crawler). The C
 - web: the job's link reads "Find people at {company} and ask for a referral".
 - web / api: Settings options for match alert frequency (`instant`, `6h`, `daily`, `off`) and opt-in daily Auto AI-review (`20`/`40`/`60`/`100`), "Clear all" in the notifications panel (`DELETE /v1/notifications`), automatic top banner visibility for unread admin broadcasts, `skills` filter pills on For you, and "Evaluate top" (`20`/`40`/`60`/`100`) batch AI review.
 - web: public `/changelog` page and footer build/version tag (`vX.Y.Z · <sha>`).
+- web: production `ServiceUnavailable` status view and cached/landing fallbacks across Jobs, Explore, Companies, and Profile tools when the API or search backend is temporarily busy or restarting.
 - extension: Chrome Web Store `submit_to_store` workflow dispatch step in `release.yml`.
 
 ### Changed
-- extension 1.8.1: lower the LinkedIn connection note limit from 300 to 200 characters (draft prompts target 180 and cap cleanly at 200) and truncate long company names inside the "Find people" button so it never overflows the sidebar.
-- extension: send all open/unmapped form text, number, and cover-letter/additional-info fields to `/v1/ai/answer-form` with full profile, resume, and 3,000-character job context.
+- api / crawler: scale to global job coverage via summary-first Meilisearch federation and Postgres regional `jobs` partitioning.
+- extension 1.8.2: lower the LinkedIn connection note limit from 300 to 200 characters (draft prompts target 180 and cap cleanly at 200), truncate long company names inside "Find people", and send all open/unmapped form text, number, and cover-letter/additional-info fields to `/v1/ai/answer-form` with full profile, resume, and 3,000-character job context.
 - api: referral and connection-note drafts no longer mention a team or hiring manager, and carry no notes or placeholders.
 - api / web: accelerate For you keyword search via Meilisearch ID lookup, sort AI-evaluated jobs first in Best match, lower resume tailoring from 3 to 2 credits, bill resume chat edits at 1 credit (unblocked from Gemma-only routing), wire "Align fully" rewriting with larger output limits, and disable background Stage 2 auto-evaluation by default.
 - api / web: lower the Free (`basic`) background match ranking cap from `1,000` to `500` (`depthCap('basic')`) and clarify the Free vs Pro comparison on `/pricing` ("Everything in Free, plus:" and uncapped location ranking on Pro).
+- web (mobile): compact `<640px` navbar and search bar height, combine `Jobs | For you` tabs with `Evaluate` and `Sort` onto a single row, fix `Evaluate top` popover positioning and card spacing, and show a toast on clean batch evaluation completion.
 
 ## [0.1.1] - 2026-11-30
 

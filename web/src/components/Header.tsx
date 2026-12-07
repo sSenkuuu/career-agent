@@ -34,7 +34,7 @@ export function Header() {
 
   return (
     <header className="shrink-0 z-30 w-full border-b border-border bg-background">
-      <div className={cn('mx-auto flex min-h-16 w-full max-w-[1760px] items-center justify-between gap-2 sm:gap-6 px-4 sm:px-6 xl:px-10',
+      <div className={cn('mx-auto flex min-h-12 sm:min-h-16 w-full max-w-[1760px] items-center justify-between gap-2 sm:gap-6 px-3 sm:px-6 xl:px-10',
         // Jobs, 1280px up: logo | location, search and filters | account; the middle takes what the sides leave.
         /^\/(jobs|matches)/.test(pathname) && 'xl:grid xl:grid-cols-[1fr_minmax(0,760px)_1fr] xl:gap-6'
       )}>

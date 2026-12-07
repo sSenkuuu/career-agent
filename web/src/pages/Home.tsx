@@ -43,6 +43,7 @@ import { BulkEvaluateBar } from '../components/BulkEvaluateBar';
 import { EvaluateTopControl } from '../components/EvaluateTopControl';
 import { clearRun, stopRun, useEvaluationRun } from '../lib/evaluationRun';
 import { NextSteps } from '../components/NextSteps';
+import { useToast } from '../components/ui/toast';
 
 const PAGE_SIZE = 50;
 /** The list's scroll offset per feed (mode + filters) for this tab: back, or the tab bar, returns to the same row. */
@@ -73,6 +74,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   const hasDefaults = Boolean(defaults.roles || defaults.keywords);
   const place = useMemo(() => profilePlace(profile, defaults), [profile, defaults]);
   const evaluations = useEvaluations();
+  const toast = useToast();
   const [isRetrying, setIsRetrying] = useState(false);
   const [retryAttempt, setRetryAttempt] = useState(0);
   const [isAutoRetrying, setIsAutoRetrying] = useState(false);
@@ -387,11 +389,21 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   const evalRun = useEvaluationRun();
   const prevEvalPhaseRef = useRef(evalRun.phase);
   useEffect(() => {
-    if (prevEvalPhaseRef.current !== 'done' && evalRun.phase === 'done' && evalRun.scored > 0 && fromCand) {
-      void candMutate(undefined, { revalidate: true });
+    if (prevEvalPhaseRef.current !== 'done' && evalRun.phase === 'done') {
+      if (evalRun.scored > 0 && fromCand) {
+        void candMutate(undefined, { revalidate: true });
+      }
+      if (!evalRun.failure) {
+        const msg =
+          evalRun.scored > 0 || evalRun.skipped > 0
+            ? `Evaluated ${evalRun.scored} ${evalRun.scored === 1 ? 'job' : 'jobs'}${evalRun.skipped ? ` · ${evalRun.skipped} skipped` : ''}`
+            : 'All matching jobs are already evaluated.';
+        toast(msg, 'success');
+        clearRun();
+      }
     }
     prevEvalPhaseRef.current = evalRun.phase;
-  }, [evalRun.phase, evalRun.scored, fromCand, candMutate]);
+  }, [evalRun.phase, evalRun.scored, evalRun.skipped, evalRun.failure, fromCand, candMutate, toast]);
   const [rankedLocal, setRankedLocal] = useState(false);
   const ranked = !allJobs && (rankedLocal || candPages?.[0]?.mode === 'exact');
 
@@ -553,7 +565,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <Onboarding />
-      <div className="mx-auto flex w-full max-w-[1760px] flex-1 min-h-0 flex-col gap-4 px-3 pt-4 pb-2 sm:gap-6 sm:px-6 sm:pt-6 sm:pb-4 md:pt-8 md:pb-8 xl:px-10">
+      <div className="mx-auto flex w-full max-w-[1760px] flex-1 min-h-0 flex-col gap-2 px-2.5 pt-2 pb-0 sm:gap-6 sm:px-6 sm:pt-6 sm:pb-4 md:pt-8 md:pb-8 xl:px-10">
         <div className={cn("has-[>:empty]:hidden", detailOpen && "hidden lg:block")}>
           <JobsToolbar
             servedCountry={searchParams.get('country') ? undefined : (data?.[0]?.country || implicitCountry || undefined)}
@@ -570,7 +582,7 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
           />
         </div>
         {/* One resume prompt at a time: on a phone the list carries it, from lg up the posting's Draft panel does. */}
-        <ResumeHint className={cn('-mt-1 lg:hidden', detailOpen && 'hidden')} to="/profile#resume" message="Add your resume to get AI match scores." actionLabel="Add resume" onClick={() => window.dispatchEvent(new CustomEvent('open_onboarding_modal'))} />
+        <ResumeHint className={cn('-mt-1 max-sm:mt-0 lg:hidden', detailOpen && 'hidden')} to="/profile#resume" message="Add your resume to get AI match scores." actionLabel="Add resume" onClick={() => window.dispatchEvent(new CustomEvent('open_onboarding_modal'))} />
 
         <div className="flex flex-1 min-h-0 gap-8">
             {/* List */}
@@ -578,29 +590,29 @@ export function Home({ mode }: { mode: 'all' | 'matches' }) {
               {/* Phones show the list alone: it needs a heading (from lg the posting has its own). */}
               <h1 className="sr-only lg:hidden">{mode === 'matches' ? 'Jobs for you' : 'Jobs'}</h1>
               <div className="flex min-h-0 flex-1 flex-col rounded-md border border-border bg-card">
-              <div className="flex flex-wrap items-center rounded-t-md border-b border-border">
-                <div className={cn('flex items-center gap-1 px-3', (canBulk || sortMenu) && 'max-sm:w-full max-sm:border-b max-sm:border-border/70')}>
+              <div className="flex items-center justify-between gap-1 rounded-t-md border-b border-border px-2 sm:px-3">
+                <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
                   {([['all', '/jobs', 'Jobs'], ['matches', '/matches', 'For you']] as const).map(([m, to, label]) => (
-                    <Link key={m} to={to + (searchParams.toString() ? '?' + searchParams.toString() : '')} replace state={m === 'all' ? { jobsTab: true } : undefined} aria-current={mode === m ? 'page' : undefined} className={cn('-mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b-2 px-2.5 py-2.5 text-sm font-medium max-sm:min-h-11 lg:px-2', mode === m ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>{label}</Link>
+                    <Link key={m} to={to + (searchParams.toString() ? '?' + searchParams.toString() : '')} replace state={m === 'all' ? { jobsTab: true } : undefined} aria-current={mode === m ? 'page' : undefined} className={cn('-mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b-2 px-2 py-2 text-sm font-medium sm:px-2.5 sm:py-2.5 lg:px-2', mode === m ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>{label}</Link>
                   ))}
                 </div>
                 {(canBulk || sortMenu) && (
-                  <div className="ml-auto flex items-center gap-1.5 px-3 max-sm:w-full max-sm:justify-between max-sm:py-1.5 sm:pl-0">
+                  <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
                     {canBulk && (
                       <EvaluateTopControl
                         filters={{ ...candFilters, ai_only: undefined }}
                         onBatch={() => { void candMutate(undefined, { revalidate: true }); }}
                       />
                     )}
-                    <span className="[&_button]:h-auto [&_button]:border-transparent [&_button]:bg-transparent [&_button]:px-2 [&_button]:py-2.5 [&_button]:rounded-none [&_button]:font-medium [&_button]:-mr-2 max-sm:[&_button]:min-h-9 max-sm:[&_button]:py-1.5 max-sm:[&_button]:px-1.5 max-sm:[&_button]:-mr-1.5">{sortMenu}</span>
+                    <span className="[&_button]:h-auto [&_button]:border-transparent [&_button]:bg-transparent [&_button]:px-1.5 [&_button]:py-2 [&_button]:text-xs [&_button]:rounded-none [&_button]:font-medium [&_button]:-mr-1 sm:[&_button]:px-2 sm:[&_button]:py-2.5 sm:[&_button]:text-sm sm:[&_button]:-mr-2">{sortMenu}</span>
                   </div>
                 )}
               </div>
               {canBulk && pickedJobs.length > 0 ? (
                 <BulkEvaluateBar picked={pickedJobs} page={shownJobs} onPick={(js) => setPickedIds(new Set(js.map((j) => j.id)))} onClear={() => setPickedIds(new Set())} />
               ) : (
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-3 py-2">
-                <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite" title={ranked ? 'All matching jobs ranked' : undefined}>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-2.5 py-1.5 sm:px-3 sm:py-2">
+                <p className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-muted-foreground" aria-live="polite" title={ranked ? 'All matching jobs ranked' : undefined}>
                   {ranked && <span className="size-2 shrink-0 rounded-full bg-success" aria-hidden="true" />}
                   {summary}
                 </p>

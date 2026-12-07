@@ -20,22 +20,24 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
     version: 'Latest updates',
     date: 'Rolling',
-    summary: 'Faster For you search, batch AI review, interactive resume tailoring repairs, Free 500-match cap, and clearer pricing.',
+    summary: 'Global job search scaling, cleaner service outage handling, compact mobile controls, batch AI review, and Extension 1.8.2.',
     groups: [
       {
         category: 'Added',
         items: [
-          'Batch Evaluate top (20, 40, 60, or 100 jobs) in For you with live progress, cancellation, and automatic batch retry.',
+          'Production-grade service status views and automatic retries across Jobs, Explore, Companies, and Profile tools when the API or search service is temporarily busy or restarting.',
+          'Batch Evaluate top (20, 40, 60, or 100 jobs) in For you with live progress, cancellation, automatic batch retry, and completion toast confirmations.',
           'Opt-in daily Auto AI-review setting (20, 40, 60, or 100) and match alert frequency controls (Instant, Every 6 hours, Daily, or Off) in Settings.',
           'Skill filter pills on For you, a dedicated Rejected tab in Pipeline, and a Clear all action in the notifications panel.',
-          'Extension referral finder on job pages to draft clean connection notes and referral requests (within LinkedIn’s 200-character limit) and log follow-ups.',
+          'Extension 1.8.2 with referral finder on job pages (drafting clean connection notes capped for LinkedIn’s 200-character limit) and follow-up tracking.',
           'Public /changelog page and live build tag in the site footer so you can see recent updates and verify which build is deployed.',
         ],
       },
       {
         category: 'Improved',
         items: [
-          'Faster For you keyword search, plus total match counts and query timing on both Jobs and For you.',
+          'Global job index scaled across regional feeds with faster worldwide and country-level keyword search, total match counts, and query timing.',
+          'Compact mobile top bar, search controls, and single-row Jobs / For you / Evaluate / Sort bar so more job cards fit above the fold on phones.',
           'AI-evaluated jobs are ranked first in Best match alongside freshness and company-tier ordering.',
           'Lower credit cost for tailored resumes (2 credits, down from 3), 1 credit per AI chat refinement, and stronger Align fully resume rewrites with automatic LaTeX compile repair.',
           'Clearer Free vs Pro plan comparison on Pricing: Free ranks your best 500 matches and includes 10 monthly credits to try every AI tool; Pro ranks every job in your location (no cap) with 200 credits for 30 days plus instant Telegram alerts and email digests.',
@@ -44,9 +46,9 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
       {
         category: 'Fixed',
         items: [
+          'Fixed mobile card spacing, horizontal overflow, and Evaluate top popover positioning on narrow screens.',
           'Selection checkboxes and bulk actions now stay isolated per tab between Jobs and For you.',
-          'Cleaner card layout on Following and compact header controls on For you.',
-          'Extension AI form answering now sends complete open form fields and full context for more accurate answers.',
+          'Cleaner card layout on Following and extension AI form answering with complete open form field context.',
         ],
       },
     ],

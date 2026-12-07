@@ -3,10 +3,10 @@ import { ArrowDownUp, Check, Lock } from 'lucide-react';
 import { cn } from '../lib/utils';
 
 export type SortKey = 'best' | 'ai' | 'newest';
-const OPTIONS: { key: SortKey; label: string; buttonLabel?: string }[] = [
-  { key: 'best', label: 'Best match' },
-  { key: 'newest', label: 'Newest first', buttonLabel: 'Newest' },
-  { key: 'ai', label: 'AI score' },
+const OPTIONS: { key: SortKey; label: string; buttonLabel?: string; shortLabel: string }[] = [
+  { key: 'best', label: 'Best match', shortLabel: 'Best' },
+  { key: 'newest', label: 'Newest first', buttonLabel: 'Newest', shortLabel: 'Newest' },
+  { key: 'ai', label: 'AI score', shortLabel: 'AI' },
 ];
 
 /** Sort the loaded list, plus a filter for jobs that already have an AI review. */
@@ -38,14 +38,16 @@ export function SortMenu({
   const options = OPTIONS.filter((o) => o.key !== 'ai' || canAi);
   const current = options.find((o) => o.key === sort);
   const currentLabel = current?.buttonLabel ?? current?.label ?? 'Best match';
+  const shortLabel = current?.shortLabel ?? 'Best';
   const isDefault = disableBest ? sort === 'newest' && !aiOnly : sort === 'best' && !aiOnly;
   const changed = !isDefault;
   return (
     <div ref={root} className="relative">
       <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
-        className={cn('inline-flex h-9 max-sm:min-h-11 items-center gap-1.5 whitespace-nowrap rounded-xs border px-3 text-sm hover:bg-muted cursor-pointer', changed ? 'border-foreground text-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
-        <ArrowDownUp className="size-3.5" aria-hidden="true" />
-        <span>Sort: {currentLabel}</span>
+        className={cn('inline-flex h-9 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-xs border px-2 sm:px-3 text-xs sm:text-sm hover:bg-muted cursor-pointer', changed ? 'border-foreground text-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
+        <ArrowDownUp className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="sm:hidden">{shortLabel}</span>
+        <span className="hidden sm:inline">Sort: {currentLabel}</span>
       </button>
       {open && (
         <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-56 max-w-[calc(100vw-2.5rem)] rounded-md border border-border bg-popover p-1 text-sm shadow-lg">
