@@ -4,11 +4,17 @@ import { readFileSync } from 'node:fs';
 import belNotices, { parseBelNotices, parseBelLocation } from '../../sources/providers/bel-notices.mjs';
 
 const HTML = readFileSync(new URL('../fixtures/bel-job-notifications.html', import.meta.url), 'utf8');
+// Frozen "now" (cf. bhel-notices.test.mjs): the fixture's closing dates are
+// fixed (Oct-Nov 2026), so without this the fetch/probe tests rot as dates
+// expire — at this instant exactly 5 notices are still open (30-11, 26-11,
+// 24-11, 20-11 plus the dateless one) and 3 are expired (05-11, 27-10, 12-10).
+const NOW = Date.UTC(2026, 10, 18, 12);
 
 function mockCtx(html, maxPages) {
   const calls = [];
   return {
     calls,
+    now: NOW,
     maxPages,
     sleep: async () => {},
     fetchText: async (url, opts) => {
