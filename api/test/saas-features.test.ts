@@ -80,9 +80,11 @@ async function signIn(plan: 'free' | 'pro' | 'plus' = 'free'): Promise<{ id: str
 
 async function seedJob(fields: Record<string, unknown> = {}): Promise<string> {
   const id = crypto.randomUUID();
+  const { jobRegion } = await import('../src/region');
   const row: Record<string, unknown> = {
     id,
     job_fingerprint: computeJobFingerprint(`https://boards.greenhouse.io/seed/${id}`),
+    region: fields.region ?? jobRegion(fields.country_code as string | undefined, fields.location as string | undefined),
     company: 'Seed Co',
     title: 'Software Engineer',
     url: `https://boards.greenhouse.io/seed/${id}`,

@@ -17,4 +17,9 @@ CREATE INDEX IF NOT EXISTS idx_jobs_active_company ON jobs (LOWER(TRIM(company))
 CREATE INDEX IF NOT EXISTS idx_jobs_visible_id ON jobs (id)
   WHERE status = 'active' AND is_flagged = false AND hidden_reason IS NULL;
 
-ALTER TABLE jobs SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.05);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_class WHERE oid = 'public.jobs'::regclass AND relkind = 'r') THEN
+        ALTER TABLE jobs SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.05);
+    END IF;
+END $$;

@@ -21,8 +21,10 @@ beforeEach(async () => {
   await pool.query('TRUNCATE jobs, feed_snapshot_meta, feed_snapshot_rows CASCADE');
   // Skewed: a few big employers, grouped duplicates, three countries (+ null-country India by location), three workplace types,
   // postings from 1 minute to 40 days old, some closed or hidden.
-  await pool.query(`INSERT INTO jobs (id, job_fingerprint, company, title, location, url, workplace_type, country_code, status, posted_at, group_id, structured_metadata)
-    SELECT gen_random_uuid(), md5(g::text) || md5(g::text), 'Co ' || (g * g % 23), 'Dev ' || g,
+  await pool.query(`INSERT INTO jobs (id, job_fingerprint, region, company, title, location, url, workplace_type, country_code, status, posted_at, group_id, structured_metadata)
+    SELECT gen_random_uuid(), md5(g::text) || md5(g::text),
+           (ARRAY['IN','IN','IN','US','EU'])[1 + g % 5],
+           'Co ' || (g * g % 23), 'Dev ' || g,
            CASE WHEN g % 11 = 0 THEN 'Pune' ELSE 'City ' || g % 5 END,
            'https://x/' || g, (ARRAY['onsite','onsite','hybrid','remote'])[1 + g % 4],
            (ARRAY['IN','IN','IN','US','GB'])[1 + g % 5] , CASE WHEN g % 40 = 0 THEN 'expired' ELSE 'active' END,
@@ -102,7 +104,7 @@ describe('feed snapshots', () => {
     const b = await refreshFeedSnapshots({ budgetMs: 120_000, minAgeMs: 0 });
     expect(b).toMatchObject({ refreshed: a!.refreshed, rewritten: 0, failed: 0 });
     expect((await pool.query('SELECT count(*)::int AS n, md5(string_agg(key || pos || job_id, \',\' ORDER BY key, pos)) AS h FROM feed_snapshot_rows')).rows[0]).toEqual(before);
-    await pool.query(`INSERT INTO jobs (id, job_fingerprint, company, title, url, workplace_type, country_code, posted_at) VALUES (gen_random_uuid(), repeat('a', 64), 'New Co', 'Fresh', 'https://x/new', 'remote', 'IN', NOW())`);
+    await pool.query(`INSERT INTO jobs (id, job_fingerprint, region, company, title, url, workplace_type, country_code, posted_at) VALUES (gen_random_uuid(), repeat('a', 64), 'IN', 'New Co', 'Fresh', 'https://x/new', 'remote', 'IN', NOW())`);
     expect((await refreshFeedSnapshots({ budgetMs: 120_000, minAgeMs: 0 }))!.rewritten).toBeGreaterThan(0);
     // minAgeMs: keys refreshed a moment ago are not due.
     expect(await refreshFeedSnapshots({ budgetMs: 120_000 })).toMatchObject({ due: 0, refreshed: 0 });

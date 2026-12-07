@@ -29,9 +29,12 @@ async function user(plan: 'free' | 'pro' = 'free'): Promise<{ id: string; token:
 
 async function job(fields: Record<string, unknown> = {}): Promise<string> {
   const id = crypto.randomUUID();
+  const { jobRegion } = await import('../src/region');
   const url = `https://boards.greenhouse.io/feed/${id}`;
   const row: Record<string, unknown> = {
-    id, job_fingerprint: computeJobFingerprint(url), company: 'Feed Co', title: 'Engineer', url,
+    id, job_fingerprint: computeJobFingerprint(url),
+    region: fields.region ?? jobRegion(fields.country_code as string | undefined, fields.location as string | undefined),
+    company: 'Feed Co', title: 'Engineer', url,
     raw_description: 'The whole posting.', ...fields,
   };
   const cols = Object.keys(row);

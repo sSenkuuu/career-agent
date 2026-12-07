@@ -25,4 +25,19 @@ describe('retention', async () => {
     expect(mockPool.query).toHaveBeenCalledTimes(4);
     expect(mockPool.query.mock.calls.every((c) => c[1][0] === 45 && /^DELETE FROM (product_events|error_log|cron_runs) /.test(c[0]))).toBe(true);
   });
+
+  it('prunes expired/stale non-IN jobs strictly from non-IN regions', async () => {
+    const { NON_IN_REGIONS, nonInRetentionDays, pruneNonInJobsSql, pruneNonInJobsOnce } = await import('../src/retention');
+    expect(NON_IN_REGIONS).toEqual(['US', 'EU', 'APAC', 'OTHER']);
+    expect(nonInRetentionDays(undefined, undefined)).toEqual({ expiredDays: 7, staleDays: 14 });
+    expect(nonInRetentionDays('5', '10')).toEqual({ expiredDays: 5, staleDays: 10 });
+    expect(nonInRetentionDays('0', 'abc')).toEqual({ expiredDays: 7, staleDays: 14 });
+    expect(pruneNonInJobsSql()).toContain('WHERE region = ANY($1::text[])');
+
+    mockPool.query.mockReset();
+    mockPool.query.mockResolvedValueOnce({ rowCount: 5_000 }).mockResolvedValueOnce({ rowCount: 120 });
+    expect(await pruneNonInJobsOnce({ expiredDays: 7, staleDays: 14 })).toBe(5_120);
+    expect(mockPool.query).toHaveBeenCalledTimes(2);
+    expect(mockPool.query.mock.calls[0][1]).toEqual([['US', 'EU', 'APAC', 'OTHER'], 7, 14]);
+  });
 });

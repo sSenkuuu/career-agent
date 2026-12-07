@@ -19,7 +19,7 @@ def test_normalize_coerces_and_drops():
     assert (m["yoe_min"], m["yoe_max"]) == (3, None) and m["remote_policy"] == "onsite"
     assert m["tech_stack"][:3] == ["Python", "Go", "5"] and len(m["tech_stack"]) == 20
     assert m["salary_min"] == 120000 and m["currency"] == "USD" and m["location_country"] is None
-    assert m["is_expired"] is False and len(m["requirements_summary"]) == 300
+    assert m["is_expired"] is False and len(m["requirements_summary"]) == 150
     assert "cleaned_description" not in m and "junk" not in m and "key_points" not in m and "batch_id" not in m
     assert m["schema_version"] == 2 and m["enrich_model"] == "gemma-x" and m["enriched_at"].startswith("2026-01-01")
 

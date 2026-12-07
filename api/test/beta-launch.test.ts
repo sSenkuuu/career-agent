@@ -46,8 +46,11 @@ async function signIn(email?: string, plan?: 'pro'): Promise<{ id: string; cooki
 }
 async function seedJob(fields: Record<string, unknown> = {}): Promise<string> {
   const id = crypto.randomUUID();
+  const { jobRegion } = await import('../src/region');
   const row: Record<string, unknown> = {
-    id, job_fingerprint: computeJobFingerprint(`https://boards.greenhouse.io/seed/${id}`), company: 'Seed Co',
+    id, job_fingerprint: computeJobFingerprint(`https://boards.greenhouse.io/seed/${id}`),
+    region: fields.region ?? jobRegion(fields.country_code as string | undefined, fields.location as string | undefined),
+    company: 'Seed Co',
     title: 'Software Engineer', url: `https://boards.greenhouse.io/seed/${id}`, ...fields,
   };
   const cols = Object.keys(row);
@@ -73,7 +76,8 @@ beforeAll(async () => {
   process.env.GEMINI_API_KEY = 'test-only-not-a-key';
 });
 beforeEach(async () => {
-  await pool.query('TRUNCATE users, subscriptions, jobs, ai_requests CASCADE');
+  await pool.query('TRUNCATE users, subscriptions, jobs, ai_requests, job_reports, app_feedback CASCADE');
+  if (HAS_VECTOR) await pool.query('TRUNCATE job_embeddings CASCADE');
   const counters = await redis.keys('ratelimit:*');
   if (counters.length > 0) await redis.del(...counters);
   for (const k of ['EMBED_COUNTRIES', 'EMBED_BUDGET_EXEMPT', 'MATCH_ALL_USERS', 'MATCH_DAILY_FREE', 'ADMIN_EMAILS', 'AI_DAILY_BUDGET_USD', 'EMBED_DAILY_MAX', 'MATCH_MAX_PER_COMPANY']) delete process.env[k];

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { pool, readPool } from './db';
 import { countryCondition, locationPattern, DIVERSE_MEMBER_ORDER, DIVERSE_PAGE_ORDER, rankedCtes } from './app';
+import { regionPredicate } from './region';
 import { cronAuthorized, withRunLock } from './saas/matching';
 import { recordCron } from './cronRuns';
 import { GROUP_KEY } from './groups';
@@ -70,6 +71,8 @@ export async function refreshKey(key: string, depth = SNAP_DEPTH): Promise<numbe
   if (workplace) { where += ` AND workplace_type = ?`; params.push(workplace); }
   const cc = country ? countryCondition([country]) : null;
   if (cc) { where += ` AND (${cc.sql})`; params.push(...cc.params); }
+  const rp = regionPredicate('', country ? [country] : []);
+  if (rp) { where += ` AND ${rp}`; }
   if (city) { where += ` AND (location ~* ? OR (workplace_type = 'remote' AND location IS NULL))`; params.push(locationPattern(city)); }
   if (days) { where += ` AND COALESCE(posted_at, created_at) >= NOW() - (INTERVAL '1 day' * ?)`; params.push(days); }
   const client = await pool.connect();

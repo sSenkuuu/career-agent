@@ -21,13 +21,16 @@ const VISIBLE = `status = 'active' AND is_flagged = false AND hidden_reason IS N
 
 export type Source = { kind: 'company'; key: string } | { kind: 'search'; params: Record<string, unknown> };
 
+const SEARCH_TSV_FALLBACK = `COALESCE(search_tsv, to_tsvector('english', coalesce(title, '') || ' ' || coalesce(company, '') || ' ' || coalesce(array_to_string(skills, ' '), '') || ' ' || coalesce(structured_metadata->>'requirements_summary', '')))`;
+
 /** Jobs of a follow/search created after `since`, newest first. Company follows ride idx_jobs_active_company, searches the created_at index. */
 export async function newJobsSince(src: Source, since: Date, limit: number): Promise<FollowJob[]> {
   const w = src.kind === 'company' ? { sql: 'company_key(company) = $1', args: [companyKey(src.key)] } : searchWhere(src.params);
   if (!w) return [];
+  const sql = src.kind === 'search' ? w.sql.replace(/\bsearch_tsv\b/g, SEARCH_TSV_FALLBACK) : w.sql;
   const { rows } = await pool.query<FollowJob>(
     `SELECT id::text AS job_id, title, company, location FROM jobs
-     WHERE ${w.sql} AND ${VISIBLE} AND created_at > $${w.args.length + 1}
+     WHERE ${sql} AND ${VISIBLE} AND created_at > $${w.args.length + 1}
      ORDER BY created_at DESC LIMIT ${limit}`,
     [...w.args, since]
   );

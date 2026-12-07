@@ -663,7 +663,19 @@ def _row_for_sync(r) -> Dict:
     fix_currency(meta, cc, text)
     # After the remote_policy check above, so a row without AI metadata still gets none.
     try:
-        rules_extract.promote(meta, rules_extract.extract(r.title, text or r.cleaned_description, r.location))
+        rules = rules_extract.extract(r.title, text or r.cleaned_description, r.location)
+        rules_extract.promote(meta, rules)
+        req = meta.get("requirements_summary")
+        if isinstance(req, str) and req.strip():
+            meta["requirements_summary"] = " ".join(req.replace("\x00", "").split())[:150].rstrip()
+        else:
+            summary = rules_extract.summarize_requirements(r.title, text=text or r.cleaned_description or "", rules=rules)
+            if summary:
+                meta["requirements_summary"] = summary
+        if not meta.get("sector"):
+            sec = rules_extract.detect_sector(r.title or "", r.company or "", rules.get("skills"))
+            if sec:
+                meta["sector"] = sec
     except Exception as e:  # an extractor bug must never stall the push queue
         logging.getLogger(__name__).warning(f"rules_extract failed on {r.fingerprint}: {e!r}")
     # The enricher's quality gate only ran on enriched rows. An unenriched row

@@ -94,8 +94,12 @@ class AiSample(unittest.TestCase):
         self.assertTrue(en.wants_ai({"fingerprint": "a"}))                 # Indian / older rows: as before
         self.assertTrue(en.wants_ai({"fingerprint": "a", "india": True}))
         fps = [f"fp{i}" for i in range(5000)]
-        n = sum(en.wants_ai({"fingerprint": f, "india": False}) for f in fps)
-        self.assertTrue(30 < n < 200, n)                                   # ~2%
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SEEDER_GLOBAL_AI_SAMPLE", None)
+            self.assertEqual(sum(en.wants_ai({"fingerprint": f, "india": False}) for f in fps), 5000)
+        with mock.patch.dict(os.environ, {"SEEDER_GLOBAL_AI_SAMPLE": "0.02"}):
+            n = sum(en.wants_ai({"fingerprint": f, "india": False}) for f in fps)
+            self.assertTrue(30 < n < 200, n)                               # ~2%
         with mock.patch.dict(os.environ, {"SEEDER_GLOBAL_AI_SAMPLE": "0"}):
             self.assertFalse(any(en.wants_ai({"fingerprint": f, "india": False}) for f in fps))
 

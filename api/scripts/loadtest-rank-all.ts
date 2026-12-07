@@ -119,7 +119,7 @@ async function main() {
       await pool.query(
         `INSERT INTO jobs (id, job_fingerprint, company, title, url, skills)
          VALUES ${rowPlaceholders.join(', ')}
-         ON CONFLICT (job_fingerprint) DO NOTHING`,
+         ON CONFLICT (job_fingerprint, region) DO NOTHING`,
         values
       );
       process.stdout.write(`\rSeeded ${batch + currentBatch}/${toSeed} jobs...`);

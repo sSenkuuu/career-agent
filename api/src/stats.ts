@@ -7,7 +7,7 @@ import { recordCron } from './cronRuns';
 import { redis } from './redis';
 import { buildCompanyAbout, toCompanySlug } from './companyAbout';
 import { companyBase } from './companyName';
-import { isMeiliEnabled, getMeiliClient } from './meili';
+import { isMeiliEnabled, getMeiliClient, resolveMeiliTargets } from './meili';
 
 /**
  * Public aggregate stats. Everything heavy happens in rollupStats() (cron, one transaction, into stats_snapshot);
@@ -89,14 +89,24 @@ export async function fetchSectorStats(country?: string): Promise<SectorStatsDat
 
     const client = getMeiliClient();
     const filter = normalizedCountry ? `country = "${normalizedCountry}"` : undefined;
-    const res = await client.search(client.index, {
-      q: "",
-      limit: 0,
-      facets: ["sector"],
-      filter,
-    });
+    const targets = resolveMeiliTargets(client, normalizedCountry ? [normalizedCountry] : []);
+    const responses = await Promise.all(
+      targets.map((t) =>
+        client.search(t.index, {
+          q: "",
+          limit: 0,
+          facets: ["sector"],
+          filter,
+        })
+      )
+    );
 
-    const dist = res.facetDistribution?.sector ?? {};
+    const dist: Record<string, number> = {};
+    for (const res of responses) {
+      for (const [k, v] of Object.entries(res.facetDistribution?.sector ?? {})) {
+        dist[k] = (dist[k] ?? 0) + v;
+      }
+    }
     const by_sector = Object.entries(dist)
       .map(([key, count]) => ({ key, count }))
       .sort((a, b) => b.count - a.count);

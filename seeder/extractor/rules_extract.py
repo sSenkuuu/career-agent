@@ -493,3 +493,199 @@ def promote(meta: Dict, rules: Dict) -> Dict:
         if other:
             meta["required_skills"] = other
     return meta
+
+
+# ------------------------------------------------------------------ sector & requirements summary
+
+_RE_TECH_VENDOR = re.compile(
+    r"\b(solutions|consulting|technologies|systems|services|software|staffing|recruitment|outsourcing)\b", re.I
+)
+_RE_GOVT_POS = re.compile(
+    r"\b(government|govt|ministry of|department of|city of|county of|state of|town of|borough of|village of|"
+    r"municipality of|municipal corporation|public service commission|staff selection commission|upsc|spsc|"
+    r"govtech|employment news|c-dac|centre for development of advanced computing|national disaster management authority|"
+    r"transport for nsw|auckland council)\b", re.I
+)
+_RE_INDIAN_PSU = re.compile(
+    r"\b(ongc|bhel|bharat heavy electricals|ntpc|national thermal power|iocl|indian oil|bpcl|bharat petroleum|"
+    r"hpcl|hindustan petroleum|gail|gas authority of india|coal india|bharat electronics|hindustan aeronautics|"
+    r"power grid corporation|powergrid|nhpc|nmdc|oil india|irctc|rvnl|rites|nbcc)\b", re.I
+)
+_RE_GOVT_NEG = re.compile(
+    r"\b(solutions|consulting|technologies|systems|services|software|staffing|pizza|school|university|college|"
+    r"hospital|clinic|health system|food bank|library)\b", re.I
+)
+_RE_GOVT_TITLE = re.compile(
+    r"\b(sarkari|upsc|staff selection commission|public service commission|ministry of [a-z]+|department of [a-z]+)\b", re.I
+)
+_RE_DEFENCE_CONTRACTORS = re.compile(
+    r"\b(lockheed martin|boeing|northrop grumman|general dynamics|raytheon|rtx|collins aerospace|pratt & whitney|"
+    r"bae systems|l3harris|thales|saab|leonardo|elbit systems|airbus|rolls-royce|ge aerospace|albers aerospace|"
+    r"isar aerospace|venus aerospace|acutec precision aerospace|sekisui aerospace|okulo aerospace|gkn aerospace|"
+    r"redwire defense|sigma defense|intracom defense)\b", re.I
+)
+_RE_DEFENCE_WORDS = re.compile(r"\b(defence|defense|aerospace)\b", re.I)
+_RE_DEFENCE_BRANCHES = re.compile(
+    r"\b(indian army|indian air force|indian navy|armed forces|drdo|defence research and development organisation|"
+    r"department of defense|us air force|us navy|us army|marine corps|coast guard)\b", re.I
+)
+_RE_DEFENCE_NEG = re.compile(
+    r"\b(defence academy|defense attorney|criminal defense|cyber defence|cyber defense|animal legal defense|pizza)\b", re.I
+)
+_RE_BANK_WORDS = re.compile(r"\b(bank|banking|bancorp|banco|banque|credit union|building society)\b", re.I)
+_RE_BANK_MAJOR = re.compile(
+    r"\b(citi|citigroup|goldman sachs|morgan stanley|barclays|hsbc|standard chartered|jpmorgan|jp morgan|wells fargo|"
+    r"bank of america|ubs|bnp paribas|societe generale|mufg|smbc|mizuho|natwest|santander|deutsche bank|scotiabank|"
+    r"bmo|cibc|rbc|td bank)\b", re.I
+)
+_RE_BANK_INDIA = re.compile(
+    r"\b(kotak mahindra|axis bank|idfc first|au small finance|equitas small finance|hdfc bank|yes bank|dbs bank|"
+    r"state bank of india|\bsbi\b|icici bank|punjab national bank|bank of baroda|canara bank|union bank of india|"
+    r"indusind bank|federal bank|rbl bank|bandhan bank|karur vysya|south indian bank|ujjivan small finance|ibps)\b", re.I
+)
+_RE_BANK_EXCL = re.compile(r"\b(food|blood|tissue|eye|sperm|seed|bottle|data|memory|power)\s+bank\b", re.I)
+_RE_BANK_NOT = re.compile(r"\b(citiustech|citizen|foundation capital|blood bank|food bank)\b", re.I)
+_RE_INSURANCE_WORDS = re.compile(r"\b(insurance|reinsurance|underwriting|life insurance|general insurance|health insurance)\b", re.I)
+_RE_ASSURANCE_VALID = re.compile(r"(?<!quality\s)(?<!software\s)\bassurance\b", re.I)
+_RE_INSURANCE_CARRIERS = re.compile(
+    r"\b(allianz|metlife|prudential|travelers|allstate|progressive|state farm|chubb|swiss re|munich re|acko|"
+    r"life insurance corporation|\blic\b|tata aig|bajaj allianz|hdfc ergo|hdfc life|max life|star health|new york life|"
+    r"erie insurance|liberty mutual|generali|niva bupa|universal sompo|manipalcigna|bharti axa|"
+    r"reliance general insurance|digit insurance|edelweiss life|plum insurance|auto-owners insurance)\b", re.I
+)
+_RE_INSURANCE_NEG = re.compile(r"\b(capgemini|accenture|cognizant|infosys|tcs|wipro|progressive leasing)\b", re.I)
+_RE_PHARMA_WORDS = re.compile(
+    r"\b(pharma|pharmaceutical|pharmaceuticals|biotech|biotechnology|therapeutics|biosciences|lifesciences|life sciences)\b", re.I
+)
+_RE_PHARMA_LEADERS = re.compile(
+    r"\b(pfizer|novartis|roche|astrazeneca|sanofi|gsk|glaxosmithkline|merck|abbvie|eli lilly|bristol myers squibb|"
+    r"bms|amgen|gilead|moderna|regeneron|biogen|sun pharma|dr\.?\s*reddy|cipla|lupin|aurobindo|torrent pharma|"
+    r"zydus|biocon|mankind pharma|cadila|piramal pharma|edwards lifesciences|ucb pharma)\b", re.I
+)
+_RE_PHARMA_NEG = re.compile(
+    r"\b(supermarkets|grocery|merck forest|consulting|recruitment|staffing|technologies|solutions|software|systems)\b", re.I
+)
+_RE_HEALTHCARE_WORDS = re.compile(
+    r"\b(hospital|hospitals|clinic|clinics|health system|health network|healthcare system|healthcare|"
+    r"medical center|medical centre|nhs trust|nhs foundation trust|infirmary)\b", re.I
+)
+_RE_HEALTHCARE_NETWORKS = re.compile(
+    r"\b(kaiser permanente|mayo clinic|cleveland clinic|hca healthcare|ascension health|tenet healthcare|"
+    r"providence health|apollo hospitals|fortis healthcare|max healthcare|manipal hospitals|narayana health|"
+    r"medanta|jupiter hospital|shalby hospitals|sakra world hospital|kauvery hospital|carilion clinic|"
+    r"atlantic health system|st\.?\s*jude children)\b", re.I
+)
+_RE_HEALTHCARE_NEG = re.compile(
+    r"\b(animal|pet|veterinary|library|property management|solutions|technologies|software|staffing|consulting)\b", re.I
+)
+_RE_EDUCATION_WORDS = re.compile(
+    r"\b(university|college|school district|public schools|school system|polytechnic|institute of technology)\b", re.I
+)
+_RE_EDUCATION_SCHOOLS = re.compile(
+    r"\b(harvard university|stanford university|oxford university|cambridge university|penn state university|"
+    r"duke university|duke careers|purdue university|vanderbilt university|ashoka university|cmr university|"
+    r"university of chicago|university of tennessee|university of cincinnati|baylor college of medicine|"
+    r"idea public schools|lansing school district|kipp public schools|rocketship public schools)\b", re.I
+)
+_RE_EDUCATION_NEG = re.compile(
+    r"\b(beruf mit sinn|harvard integrations|university living|solutions|consulting|technologies|systems|services|software|staffing)\b", re.I
+)
+
+
+def detect_sector(title: str = "", company: str = "", skills=None) -> Optional[str]:
+    """Mirrors api/src/sector.ts: classify sector without storing or scanning full JDs."""
+    c_lower = (company or "").strip().lower()
+    t_lower = (title or "").strip().lower()
+    if not c_lower and not t_lower:
+        return None
+    if not _RE_GOVT_NEG.search(c_lower):
+        if _RE_GOVT_POS.search(c_lower) or _RE_INDIAN_PSU.search(c_lower):
+            return "government"
+    if not _RE_TECH_VENDOR.search(c_lower) and "microsoft" not in c_lower and "google" not in c_lower and "amazon" not in c_lower:
+        if _RE_GOVT_TITLE.search(t_lower):
+            return "government"
+    if not (_RE_DEFENCE_NEG.search(c_lower) or _RE_DEFENCE_NEG.search(t_lower)):
+        if _RE_DEFENCE_CONTRACTORS.search(c_lower) or _RE_DEFENCE_BRANCHES.search(c_lower) or _RE_DEFENCE_BRANCHES.search(t_lower) or _RE_DEFENCE_WORDS.search(c_lower):
+            return "defence"
+    bank_excl = (
+        _RE_BANK_EXCL.search(c_lower)
+        or _RE_BANK_EXCL.search(t_lower)
+        or _RE_BANK_NOT.search(c_lower)
+        or (_RE_TECH_VENDOR.search(c_lower) and "bank" not in c_lower)
+    )
+    if not bank_excl and not re.search(r"\b(insurance|assurance)\b", c_lower):
+        if _RE_BANK_MAJOR.search(c_lower) or _RE_BANK_INDIA.search(c_lower) or _RE_BANK_WORDS.search(c_lower):
+            return "banking"
+        if re.search(r"\b(retail banking|commercial banking|investment banking|branch banking|core banking|loan officer)\b", t_lower):
+            if "blood" not in c_lower and "food" not in c_lower and not _RE_TECH_VENDOR.search(c_lower):
+                return "banking"
+    ins_excl = _RE_INSURANCE_NEG.search(c_lower) or (
+        re.search(r"\b(quality assurance|software assurance|qa\b)", t_lower) and not _RE_INSURANCE_CARRIERS.search(c_lower)
+    )
+    if not ins_excl:
+        if _RE_INSURANCE_CARRIERS.search(c_lower):
+            return "insurance"
+        if not _RE_TECH_VENDOR.search(c_lower):
+            if _RE_INSURANCE_WORDS.search(c_lower) or (_RE_ASSURANCE_VALID.search(c_lower) and "quality" not in c_lower and "software" not in c_lower):
+                return "insurance"
+    if not (_RE_PHARMA_NEG.search(c_lower) or re.search(r"\bhospitals?\b", c_lower)):
+        if _RE_PHARMA_LEADERS.search(c_lower) or _RE_PHARMA_WORDS.search(c_lower):
+            return "pharma"
+    if not (_RE_HEALTHCARE_NEG.search(c_lower) or _RE_HEALTHCARE_NEG.search(t_lower)):
+        if _RE_HEALTHCARE_NETWORKS.search(c_lower) or _RE_HEALTHCARE_WORDS.search(c_lower):
+            return "healthcare"
+    if not (_RE_EDUCATION_NEG.search(c_lower) or re.search(r"\b(health|hospitals?)\b", c_lower)):
+        if _RE_EDUCATION_SCHOOLS.search(c_lower) or _RE_EDUCATION_WORDS.search(c_lower):
+            return "education"
+    return None
+
+
+_BOILERPLATE_LINE = re.compile(
+    r"^(?:about\s+(?:us|the\s+company)|who\s+we\s+are|our\s+mission|equal\s+opportunity|benefits|perks|what\s+we\s+offer)", re.I
+)
+
+
+def summarize_requirements(
+    title: str = "", company: str = "", text: str = "", rules: Optional[Dict] = None, max_len: int = 150
+) -> Optional[str]:
+    """Builds a concise 1-sentence plain-text requirements summary (<= max_len chars) from extracted rules/JD without boilerplate."""
+    r = rules if isinstance(rules, dict) else extract(title, text)
+    parts: List[str] = []
+    ym, yx = r.get("yoe_min"), r.get("yoe_max")
+    if ym is not None and yx is not None:
+        parts.append(f"{ym:g}-{yx:g} yrs exp")
+    elif ym is not None:
+        parts.append(f"{ym:g}+ yrs exp")
+    skills = [s for s in (r.get("skills") or []) if isinstance(s, str) and s.strip()][:5]
+    if skills:
+        parts.append("Skills: " + ", ".join(skills))
+    edu = r.get("education")
+    if isinstance(edu, str) and edu and edu != "none":
+        parts.append(f"{edu} degree")
+    wp = r.get("workplace")
+    if isinstance(wp, str) and wp:
+        parts.append(wp)
+    if parts:
+        out = "; ".join(parts) + "."
+        if len(out) <= max_len:
+            return out
+        # Trim skills if over max_len
+        while len(parts) > 1 and len("; ".join(parts) + ".") > max_len:
+            if len(skills) > 2:
+                skills = skills[:-1]
+                parts[1 if (ym is not None or yx is not None) else 0] = "Skills: " + ", ".join(skills)
+            else:
+                parts.pop()
+        out = "; ".join(parts) + "."
+        return out[:max_len].rstrip()
+    clean = " ".join((text or "").replace("\x00", "").split())
+    if not clean:
+        return None
+    if "&lt;" in clean or "<" in clean:
+        clean = " ".join(_TAGS.sub(" ", html.unescape(html.unescape(clean))).split())
+    for sent in re.split(r"(?<=[.!?])\s+", clean):
+        s = sent.strip()
+        if len(s) >= 20 and not _BOILERPLATE_LINE.match(s):
+            return s[:max_len].rstrip()
+    return None
+

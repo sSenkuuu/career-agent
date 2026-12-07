@@ -14,46 +14,72 @@ CREATE TABLE IF NOT EXISTS selfhost_crawl_runs (id uuid PRIMARY KEY DEFAULT gen_
     jobs_expired int NOT NULL DEFAULT 0, errors jsonb NOT NULL DEFAULT '[]'::jsonb);
 CREATE TABLE IF NOT EXISTS selfhost_state (key text PRIMARY KEY, value jsonb);
 
+CREATE OR REPLACE FUNCTION job_region(cc text, loc text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE upper(btrim(coalesce(cc, '')))
+    WHEN 'IN' THEN 'IN'
+    WHEN 'US' THEN 'US'
+    WHEN 'GB' THEN 'EU' WHEN 'DE' THEN 'EU' WHEN 'FR' THEN 'EU' WHEN 'NL' THEN 'EU'
+    WHEN 'IE' THEN 'EU' WHEN 'ES' THEN 'EU' WHEN 'IT' THEN 'EU' WHEN 'SE' THEN 'EU'
+    WHEN 'CH' THEN 'EU' WHEN 'NO' THEN 'EU' WHEN 'DK' THEN 'EU' WHEN 'FI' THEN 'EU'
+    WHEN 'PL' THEN 'EU' WHEN 'PT' THEN 'EU' WHEN 'AT' THEN 'EU' WHEN 'BE' THEN 'EU'
+    WHEN 'CZ' THEN 'EU' WHEN 'RO' THEN 'EU' WHEN 'HU' THEN 'EU' WHEN 'GR' THEN 'EU'
+    WHEN 'LU' THEN 'EU' WHEN 'UA' THEN 'EU' WHEN 'BG' THEN 'EU' WHEN 'HR' THEN 'EU'
+    WHEN 'SK' THEN 'EU' WHEN 'EE' THEN 'EU' WHEN 'LT' THEN 'EU' WHEN 'LV' THEN 'EU'
+    WHEN 'SI' THEN 'EU'
+    WHEN 'SG' THEN 'APAC' WHEN 'AU' THEN 'APAC' WHEN 'JP' THEN 'APAC' WHEN 'NZ' THEN 'APAC'
+    WHEN 'KR' THEN 'APAC' WHEN 'HK' THEN 'APAC' WHEN 'TW' THEN 'APAC' WHEN 'MY' THEN 'APAC'
+    WHEN 'PH' THEN 'APAC' WHEN 'ID' THEN 'APAC' WHEN 'TH' THEN 'APAC' WHEN 'VN' THEN 'APAC'
+    WHEN '' THEN CASE
+      WHEN coalesce(loc, '') ~* '\y(india|bengaluru|bangalore|hyderabad|pune|mumbai|chennai|delhi|noida|gurgaon|gurugram|kolkata|ahmedabad)\y' THEN 'IN'
+      ELSE 'OTHER'
+    END
+    ELSE 'OTHER'
+  END
+$$;
+
 CREATE TABLE IF NOT EXISTS jobs (
-    id UUID PRIMARY KEY,
-    job_fingerprint VARCHAR(64) UNIQUE NOT NULL,      -- SHA256(canonical_url); rule in src/app.ts canonicalizeJobUrl
+    id UUID NOT NULL,
+    job_fingerprint VARCHAR(64) NOT NULL,
+    region TEXT NOT NULL DEFAULT 'OTHER',
     company TEXT NOT NULL,
     title TEXT NOT NULL,
     location TEXT,
     url TEXT NOT NULL,
-    apply_url TEXT,                                   -- Direct apply form deep-link
-    ats_provider VARCHAR(32),                         -- 'greenhouse', 'workday', 'lever', etc.
-    external_job_id TEXT,                             -- ATS Requisition ID
-    workplace_type VARCHAR(16) DEFAULT 'onsite',      -- 'remote', 'hybrid', 'onsite'
-    country_code VARCHAR(2),                          -- ISO 3166-1 alpha-2
-    employment_type VARCHAR(16) DEFAULT 'full_time',  -- 'full_time', 'contract', 'internship'
-    status VARCHAR(16) DEFAULT 'active',              -- 'active', 'expired', 'archived'
-    raw_description TEXT,                             -- Markdown/Plaintext (<= 64KB)
-    cleaned_description TEXT,                         -- AI-extracted clean Markdown summary (<= 64KB)
-    content_hash VARCHAR(64),                         -- SHA256(raw_description)
-    structured_metadata JSONB NOT NULL DEFAULT '{}'::jsonb, -- Validated AI attributes (<= 16KB)
-    verification_count INT DEFAULT 1,                 -- Consensus counter
-    posted_at TIMESTAMP WITH TIME ZONE,               -- Upstream publication date
+    apply_url TEXT,
+    ats_provider VARCHAR(32),
+    external_job_id TEXT,
+    workplace_type VARCHAR(16) DEFAULT 'onsite',
+    country_code VARCHAR(2),
+    employment_type VARCHAR(16) DEFAULT 'full_time',
+    status VARCHAR(16) DEFAULT 'active',
+    raw_description TEXT,
+    cleaned_description TEXT,
+    content_hash VARCHAR(64),
+    structured_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    verification_count INT DEFAULT 1,
+    posted_at TIMESTAMP WITH TIME ZONE,
     last_verified_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     uploader_node_id UUID,
-    uploader_ip_hash VARCHAR(64),                     -- HMAC-SHA256 of the client IP, keyed by IP_SALT
-    is_flagged BOOLEAN DEFAULT FALSE,                 -- Hidden from search after community reports, pending admin review
-    -- What GET /v1/jobs?q= searches: title, company, the AI summary and the raw
-    -- posting. Kept by the jobs_before_write trigger (0020) at the end of this file.
-    search_tsv tsvector
-);
+    uploader_ip_hash VARCHAR(64),
+    is_flagged BOOLEAN DEFAULT FALSE,
+    search_tsv tsvector,
+    PRIMARY KEY (id, region),
+    CONSTRAINT jobs_job_fingerprint_region_key UNIQUE (job_fingerprint, region)
+) PARTITION BY LIST (region);
+
+CREATE TABLE IF NOT EXISTS jobs_in    PARTITION OF jobs FOR VALUES IN ('IN');
+CREATE TABLE IF NOT EXISTS jobs_us    PARTITION OF jobs FOR VALUES IN ('US');
+CREATE TABLE IF NOT EXISTS jobs_eu    PARTITION OF jobs FOR VALUES IN ('EU');
+CREATE TABLE IF NOT EXISTS jobs_apac  PARTITION OF jobs FOR VALUES IN ('APAC');
+CREATE TABLE IF NOT EXISTS jobs_other PARTITION OF jobs FOR VALUES IN ('OTHER');
 
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP;
--- 0020: search_tsv (each text cut at 100,000 characters: a tsvector cannot exceed
--- 1 MB) and updated_at are set by one trigger rather than a STORED generated
--- column: on Postgres 16 any BEFORE UPDATE row trigger forces a generated column
--- to be recomputed on every UPDATE, even one touching only last_verified_at.
+
 CREATE OR REPLACE FUNCTION jobs_before_write() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
-    -- 0019's rule: only what a self-hosted copy stores bumps updated_at. A re-verification
-    -- (last_verified_at, verification_count) stops here, without touching search_tsv.
     IF (NEW.status, NEW.is_flagged, NEW.company, NEW.title, NEW.location, NEW.url, NEW.apply_url,
         NEW.workplace_type, NEW.country_code, NEW.raw_description, NEW.cleaned_description,
         NEW.structured_metadata, NEW.posted_at)
@@ -64,16 +90,25 @@ BEGIN
     THEN
       RETURN NEW;
     END IF;
+    NEW.region := job_region(NEW.country_code, NEW.location);
     NEW.updated_at := CURRENT_TIMESTAMP;
-    -- search_tsv is built from these alone (all of them are in the list above).
-    IF (NEW.title, NEW.company, NEW.cleaned_description, NEW.raw_description, NEW.structured_metadata)
+    IF NEW.region IS DISTINCT FROM 'IN' THEN
+      NEW.search_tsv := NULL;
+      RETURN NEW;
+    END IF;
+    IF OLD.region IS NOT DISTINCT FROM 'IN' AND OLD.search_tsv IS NOT NULL AND
+       (NEW.title, NEW.company, NEW.cleaned_description, NEW.raw_description, NEW.structured_metadata)
        IS NOT DISTINCT FROM
        (OLD.title, OLD.company, OLD.cleaned_description, OLD.raw_description, OLD.structured_metadata)
     THEN
       RETURN NEW;
     END IF;
+  ELSE
+    IF NEW.region IS DISTINCT FROM 'IN' THEN
+      NEW.search_tsv := NULL;
+      RETURN NEW;
+    END IF;
   END IF;
-  -- Must stay identical to 0011's generated expression: rows written before 0020 hold its output.
   NEW.search_tsv :=
       to_tsvector('english',
           coalesce(NEW.title, '') || ' ' || coalesce(NEW.company, '') || ' ' ||

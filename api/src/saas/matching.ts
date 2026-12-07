@@ -12,7 +12,8 @@ import { escapeLike, INDIA_PLACE_SQL_RE, locationPattern, secretEquals } from '.
 import { countryProfile, ensureCountryRank, ensureRank, inScope, readRankState, statusBody, type RankState } from './rank-store';
 import { evaluateJobs, geminiClient, payLpa, storeScores, type Job, type ModelClient } from './ai';
 import { accountFor, entitlementsFor, leftQuarters, quarters, type Account } from './credits';
-import { getMeiliClient, isMeiliEnabled } from '../meili';
+import { getMeiliClient, isMeiliEnabled, resolveMeiliTargets } from '../meili';
+import { regionPredicate } from '../region';
 import { aiPaused } from './caps';
 import { diversify } from './diversify';
 import { GROUP_KEY, JOB_FLAG_COLUMNS, withGroupInfo } from '../groups';
@@ -135,9 +136,11 @@ export function hardFilters(p: Profile, next: (v: unknown) => string): string {
   if (p.open_to) {
     // open_to replaces the country rule.
   } else if (p.country === 'IN') {
-    where += ` AND (j.country_code = 'IN' OR (j.country_code IS NULL AND j.location ~* ${next(INDIA_PLACE_SQL_RE)}))`;
+    const reg = regionPredicate('j', ['IN']);
+    where += `${reg ? ` AND ${reg}` : ''} AND (j.country_code = 'IN' OR (j.country_code IS NULL AND j.location ~* ${next(INDIA_PLACE_SQL_RE)}))`;
   } else if (p.country) {
-    where += ` AND j.country_code = ${next(p.country)}`;
+    const reg = regionPredicate('j', [p.country]);
+    where += `${reg ? ` AND ${reg}` : ''} AND j.country_code = ${next(p.country)}`;
   }
   return where;
 }
@@ -853,15 +856,24 @@ async function meiliIdsForQuery(q: string, country?: string, log?: FastifyBaseLo
   if (!isMeiliEnabled()) return null;
   try {
     const client = getMeiliClient();
-    const world = Boolean(country && country !== 'IN');
-    const index = world ? (process.env.MEILI_WORLD_INDEX || 'jobs') : client.index;
-    const res = await client.search<{ id: string }>(index, {
-      q,
-      limit: MEILI_ID_LIMIT,
-      attributesToRetrieve: ['id'],
-    });
-    if (res.hits.length >= MEILI_ID_LIMIT) return null;
-    return res.hits.map((h) => h.id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+    const targets = resolveMeiliTargets(client, country ? [country] : []);
+    const responses = await Promise.all(
+      targets.map((t) =>
+        client.search<{ id: string }>(t.index, {
+          q,
+          limit: MEILI_ID_LIMIT,
+          attributesToRetrieve: ['id'],
+        })
+      )
+    );
+    if (responses.some((r) => r.hits.length >= MEILI_ID_LIMIT)) return null;
+    const ids = new Set<string>();
+    for (const r of responses) {
+      for (const h of r.hits) {
+        if (typeof h.id === 'string' && h.id.length > 0) ids.add(h.id);
+      }
+    }
+    return Array.from(ids).slice(0, MEILI_ID_LIMIT);
   } catch (err) {
     log?.warn({ err: (err as Error)?.message }, 'Meilisearch query failed in matching; falling back to Postgres');
     return null;
@@ -877,7 +889,10 @@ export async function rankedPage(
   const ver = next(version), min = next(minScore), bar = next(rankAllBar(minScore));
   let where = hardFilters(p, next);
   if (f.company) where += ` AND j.company ILIKE ${next(`%${escapeLike(f.company)}%`)}`;
-  if (f.country) where += ` AND j.country_code = ${next(f.country)}`;
+  if (f.country) {
+    const reg = regionPredicate('j', [f.country]);
+    where += `${reg ? ` AND ${reg}` : ''} AND j.country_code = ${next(f.country)}`;
+  }
   where += extraFilterSql(f, next);
   if (f.workplace_type) where += ` AND j.workplace_type = ${next(f.workplace_type)}`;
   if (!f.include_hidden) where += ` AND j.hidden_reason IS NULL`;
@@ -896,18 +911,23 @@ export async function rankedPage(
   }
   const cols = `j.id, ${GROUP_KEY('j.')} AS gk, COALESCE(j.posted_at, j.created_at) AS posted, ${tierSql('j.company')} AS tier`;
   const { rows } = await pool.query(
-    `WITH c AS (
-       SELECT ${cols}, r.base, r.score AS est, r.sim, s.score AS ai,
+    `WITH r AS MATERIALIZED (
+       SELECT job_id, base, score, sim FROM user_rank_scores WHERE user_id = $1 AND version = ${ver}
+     ), s_rows AS MATERIALIZED (
+       SELECT job_id, score FROM user_job_scores WHERE user_id = $1
+     ), j_rows AS MATERIALIZED (
+       SELECT ${cols} FROM jobs j
+       WHERE j.id = ANY(ARRAY(SELECT job_id FROM r UNION SELECT job_id FROM s_rows)) AND ${where}
+     ), c AS (
+       SELECT j.id, j.gk, j.posted, j.tier, r.base, r.score AS est, r.sim, s.score AS ai,
               CASE WHEN s.score IS NOT NULL THEN (CASE WHEN s.score >= ${min} AND s.score > 0 THEN s.score END)
                    WHEN r.base >= ${bar} AND r.score > 0 THEN r.score END AS shown
-       FROM user_rank_scores r JOIN jobs j ON j.id = r.job_id
-       LEFT JOIN user_job_scores s ON s.user_id = $1 AND s.job_id = j.id
-       WHERE r.user_id = $1 AND r.version = ${ver} AND ${where}
+       FROM r JOIN j_rows j ON j.id = r.job_id
+       LEFT JOIN s_rows s ON s.job_id = j.id
        UNION ALL
-       SELECT ${cols}, NULL, NULL, NULL, s.score, CASE WHEN s.score >= ${min} AND s.score > 0 THEN s.score END
-       FROM user_job_scores s JOIN jobs j ON j.id = s.job_id
-       WHERE s.user_id = $1 AND ${where}
-         AND NOT EXISTS (SELECT 1 FROM user_rank_scores r WHERE r.user_id = $1 AND r.version = ${ver} AND r.job_id = j.id)
+       SELECT j.id, j.gk, j.posted, j.tier, NULL, NULL, NULL, s.score, CASE WHEN s.score >= ${min} AND s.score > 0 THEN s.score END
+       FROM s_rows s JOIN j_rows j ON j.id = s.job_id
+       WHERE NOT EXISTS (SELECT 1 FROM r WHERE r.job_id = j.id)
      ), best AS (
        SELECT DISTINCT ON (gk) * FROM c WHERE shown IS NOT NULL${f.ai_only ? ' AND ai IS NOT NULL' : ''}
        ORDER BY gk, shown DESC, est DESC NULLS LAST, sim DESC NULLS LAST, posted DESC, id

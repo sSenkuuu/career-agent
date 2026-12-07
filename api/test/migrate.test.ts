@@ -88,32 +88,49 @@ describe('migration runner', () => {
     expect(col.rows[0].attgenerated).toBe(''); // a plain column now
     expect((await pool.query("SELECT relfilenode FROM pg_class WHERE relname = 'jobs'")).rows[0].relfilenode).toBe(fileBefore); // no rewrite
     const triggers = await pool.query("SELECT tgname FROM pg_trigger WHERE tgrelid = 'jobs'::regclass AND NOT tgisinternal");
-    expect(triggers.rows.map((r) => r.tgname).sort()).toEqual(['jobs_before_write', 'jobs_promote_cols']); // 0030 adds the second
+    expect(triggers.rows.map((r) => r.tgname).sort()).toEqual(['jobs_after_delete_cleanup', 'jobs_before_write', 'jobs_promote_cols']); // 0030 adds the second, 0101 adds cleanup
 
     // The trigger's expression is the generated one, byte for byte: recomputing a row gives back its 0011 value.
     await pool.query("UPDATE jobs SET title = title || ' x' WHERE job_fingerprint LIKE 'm%'");
     await pool.query("UPDATE jobs SET title = left(title, -2) WHERE job_fingerprint LIKE 'm%'");
     expect(await snapshot()).toEqual(before);
     await pool.query("DELETE FROM jobs WHERE job_fingerprint LIKE 'm%'");
+
+    // Restore 0101 trigger and jobs_in FTS index before the trigger suite below runs.
+    await pool.query("DELETE FROM schema_migrations WHERE name = '0101_jobs_region_partitions.sql'");
+    expect(await migrate()).toEqual(['0101_jobs_region_partitions.sql']);
   });
 });
 
 describe('jobs_before_write', () => {
   const row = async (fp: string) =>
-    (await pool.query('SELECT search_tsv::text AS tsv, updated_at, last_verified_at FROM jobs WHERE job_fingerprint = $1', [fp]))
+    (await pool.query('SELECT region, search_tsv::text AS tsv, updated_at, last_verified_at FROM jobs WHERE job_fingerprint = $1', [fp]))
       .rows[0];
-  const insert = (fp: string) =>
+  const insert = (fp: string, countryCode = 'IN', region = 'IN') =>
     pool.query(
-      `INSERT INTO jobs (id, job_fingerprint, company, title, url, raw_description, structured_metadata)
-       VALUES (gen_random_uuid(), $1::text, 'Acme', 'Backend Engineer', 'https://x.example/' || $1::text, 'We use Python.', '{"skills": ["terraform"]}')`,
-      [fp]
+      `INSERT INTO jobs (id, job_fingerprint, region, country_code, company, title, url, raw_description, structured_metadata)
+       VALUES (gen_random_uuid(), $1::text, $2::text, $3::text, 'Acme', 'Backend Engineer', 'https://x.example/' || $1::text, 'We use Python.', '{"skills": ["terraform"]}')`,
+      [fp, region, countryCode]
     );
   const age = (fp: string) => pool.query("UPDATE jobs SET updated_at = now() - INTERVAL '1 day' WHERE job_fingerprint = $1", [fp]);
 
-  it('fills search_tsv on insert, from every source field', async () => {
+  it('fills search_tsv on insert for IN jobs, from every source field', async () => {
     await insert('t1');
     const { tsv } = await row('t1');
     for (const word of ["'acm'", "'backend'", "'python'", "'terraform'"]) expect(tsv).toContain(word);
+  });
+
+  it('leaves search_tsv NULL for non-IN jobs and populates/clears it on region move', async () => {
+    await insert('t_us', 'US', 'US');
+    expect((await row('t_us')).tsv).toBeNull();
+    await pool.query("UPDATE jobs SET country_code = 'IN' WHERE job_fingerprint = 't_us'");
+    const movedIn = await row('t_us');
+    expect(movedIn.region).toBe('IN');
+    expect(movedIn.tsv).toContain("'python'");
+    await pool.query("UPDATE jobs SET country_code = 'DE' WHERE job_fingerprint = 't_us'");
+    const movedEu = await row('t_us');
+    expect(movedEu.region).toBe('EU');
+    expect(movedEu.tsv).toBeNull();
   });
 
   it('recomputes search_tsv when the title changes, and bumps updated_at', async () => {

@@ -26,10 +26,35 @@ CREATE TABLE IF NOT EXISTS client_nodes (
 CREATE INDEX IF NOT EXISTS idx_client_nodes_last_seen ON client_nodes(last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_client_nodes_ip_hash ON client_nodes(ip_hash);
 
--- 2. Core Canonical Jobs Table
+-- 2. Core Canonical Jobs Table (partitioned by region)
+CREATE OR REPLACE FUNCTION public.job_region(cc text, loc text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE upper(btrim(coalesce(cc, '')))
+    WHEN 'IN' THEN 'IN'
+    WHEN 'US' THEN 'US'
+    WHEN 'GB' THEN 'EU' WHEN 'DE' THEN 'EU' WHEN 'FR' THEN 'EU' WHEN 'NL' THEN 'EU'
+    WHEN 'IE' THEN 'EU' WHEN 'ES' THEN 'EU' WHEN 'IT' THEN 'EU' WHEN 'SE' THEN 'EU'
+    WHEN 'CH' THEN 'EU' WHEN 'NO' THEN 'EU' WHEN 'DK' THEN 'EU' WHEN 'FI' THEN 'EU'
+    WHEN 'PL' THEN 'EU' WHEN 'PT' THEN 'EU' WHEN 'AT' THEN 'EU' WHEN 'BE' THEN 'EU'
+    WHEN 'CZ' THEN 'EU' WHEN 'RO' THEN 'EU' WHEN 'HU' THEN 'EU' WHEN 'GR' THEN 'EU'
+    WHEN 'LU' THEN 'EU' WHEN 'UA' THEN 'EU' WHEN 'BG' THEN 'EU' WHEN 'HR' THEN 'EU'
+    WHEN 'SK' THEN 'EU' WHEN 'EE' THEN 'EU' WHEN 'LT' THEN 'EU' WHEN 'LV' THEN 'EU'
+    WHEN 'SI' THEN 'EU'
+    WHEN 'SG' THEN 'APAC' WHEN 'AU' THEN 'APAC' WHEN 'JP' THEN 'APAC' WHEN 'NZ' THEN 'APAC'
+    WHEN 'KR' THEN 'APAC' WHEN 'HK' THEN 'APAC' WHEN 'TW' THEN 'APAC' WHEN 'MY' THEN 'APAC'
+    WHEN 'PH' THEN 'APAC' WHEN 'ID' THEN 'APAC' WHEN 'TH' THEN 'APAC' WHEN 'VN' THEN 'APAC'
+    WHEN '' THEN CASE
+      WHEN coalesce(loc, '') ~* '\y(india|bengaluru|bangalore|hyderabad|pune|mumbai|chennai|delhi|noida|gurgaon|gurugram|kolkata|ahmedabad)\y' THEN 'IN'
+      ELSE 'OTHER'
+    END
+    ELSE 'OTHER'
+  END
+$$;
+
 CREATE TABLE IF NOT EXISTS jobs (
-    id UUID PRIMARY KEY,
-    job_fingerprint VARCHAR(64) UNIQUE NOT NULL,      -- SHA256(canonical_url); rule in src/app.ts canonicalizeJobUrl
+    id UUID NOT NULL,
+    job_fingerprint VARCHAR(64) NOT NULL,             -- SHA256(canonical_url); rule in src/app.ts canonicalizeJobUrl
+    region TEXT NOT NULL DEFAULT 'OTHER',             -- 'IN', 'US', 'EU', 'APAC', 'OTHER' (partition key)
     company TEXT NOT NULL,
     title TEXT NOT NULL,
     location TEXT,
@@ -52,22 +77,30 @@ CREATE TABLE IF NOT EXISTS jobs (
     uploader_node_id UUID REFERENCES client_nodes(node_id) ON DELETE SET NULL,
     uploader_ip_hash VARCHAR(64),                     -- HMAC-SHA256 of the client IP, keyed by IP_SALT
     is_flagged BOOLEAN DEFAULT FALSE,                 -- Hidden from search after community reports, pending admin review
-    -- What GET /v1/jobs?q= searches: title, company, the AI summary and the raw
-    -- posting. Kept by the jobs_before_write trigger (0020) at the end of this file.
-    search_tsv tsvector
-);
+    -- What GET /v1/jobs?q= searches (jobs_in only): title, company, the AI summary and the raw
+    -- posting. Kept by the jobs_before_write trigger (0101) at the end of this file.
+    search_tsv tsvector,
+    PRIMARY KEY (id, region),
+    CONSTRAINT jobs_job_fingerprint_region_key UNIQUE (job_fingerprint, region)
+) PARTITION BY LIST (region);
+
+CREATE TABLE IF NOT EXISTS jobs_in    PARTITION OF jobs FOR VALUES IN ('IN');
+CREATE TABLE IF NOT EXISTS jobs_us    PARTITION OF jobs FOR VALUES IN ('US');
+CREATE TABLE IF NOT EXISTS jobs_eu    PARTITION OF jobs FOR VALUES IN ('EU');
+CREATE TABLE IF NOT EXISTS jobs_apac  PARTITION OF jobs FOR VALUES IN ('APAC');
+CREATE TABLE IF NOT EXISTS jobs_other PARTITION OF jobs FOR VALUES IN ('OTHER');
 
 CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at DESC);
--- GET /v1/jobs?company= (LOWER(company) LIKE '%term%').
+-- GET /v1/jobs?company= (LOWER(company) LIKE '%term%'). Heavy trigram/FTS indexes live strictly on jobs_in (0101).
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE INDEX IF NOT EXISTS idx_jobs_company_trgm ON jobs USING gin (LOWER(company) gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_jobs_company_trgm ON jobs_in USING gin (LOWER(company) gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_jobs_provider ON jobs(ats_provider);
 CREATE INDEX IF NOT EXISTS idx_jobs_workplace_country ON jobs(workplace_type, country_code);
-CREATE INDEX IF NOT EXISTS idx_jobs_search_tsv ON jobs USING GIN (search_tsv);
+CREATE INDEX IF NOT EXISTS idx_jobs_search_tsv ON jobs_in USING GIN (search_tsv);
 
--- 3. Community Reporting & Moderation
+-- 3. Community Reporting & Moderation (child cleanup handled by jobs_after_delete_cleanup trigger)
 CREATE TABLE IF NOT EXISTS job_reports (
-    job_id UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    job_id UUID NOT NULL,
     reporter_ip_hash VARCHAR(64) NOT NULL,
     reason VARCHAR(32) NOT NULL,                      -- 'dead_link', 'already_closed', 'spam_or_scam', 'incorrect_metadata'
     details TEXT,
@@ -426,16 +459,18 @@ CREATE TABLE IF NOT EXISTS user_profiles (
 -- One score per user per job: the primary key is what keeps a re-run of
 -- POST /v1/cron/match from scoring (and billing) a job twice.
 CREATE TABLE IF NOT EXISTS user_job_scores (
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    job_id UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL,
+    job_id UUID NOT NULL,
     score INT NOT NULL CHECK (score BETWEEN 0 AND 100),
     reason TEXT,
     scored_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     emailed_at TIMESTAMP WITH TIME ZONE,
-    PRIMARY KEY (user_id, job_id)
+    PRIMARY KEY (user_id, job_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_user_job_scores_recent ON user_job_scores(user_id, scored_at DESC);
 CREATE INDEX IF NOT EXISTS idx_user_job_scores_unemailed ON user_job_scores(scored_at) WHERE emailed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_user_job_scores_job ON user_job_scores(job_id);
 
 -- Credentials a self-hosted install sends as x-node-token. token_hash is
 -- sha256(hex) of the token; the token itself is shown once and never stored.
@@ -477,7 +512,7 @@ CREATE TABLE IF NOT EXISTS documents (
     size INT NOT NULL,
     sha256 TEXT NOT NULL,
     storage_key TEXT NOT NULL,
-    job_id UUID REFERENCES jobs(id) ON DELETE SET NULL,
+    job_id UUID,
     resume_id UUID REFERENCES resumes(id) ON DELETE SET NULL, -- the base a tailored resume was made from
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -534,7 +569,7 @@ BEGIN
     -- input_hash: what the embedding was made from (see EMBED_INPUT_HASH in src/saas/embed.ts), so a changed job is
     -- embedded again.
     CREATE TABLE IF NOT EXISTS job_embeddings (
-        job_id UUID PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+        job_id UUID PRIMARY KEY,
         model TEXT NOT NULL,
         dims INT NOT NULL,
         embedding vector(768) NOT NULL,
@@ -567,11 +602,9 @@ SELECT ensure_vector_schema();
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP;
 CREATE INDEX IF NOT EXISTS idx_jobs_updated_at_id ON jobs(updated_at, id);
 
--- 0020: search_tsv (each text cut at 100,000 characters: a tsvector cannot exceed
--- 1 MB) and updated_at are set by one trigger rather than a STORED generated
--- column: on Postgres 16 any BEFORE UPDATE row trigger forces a generated column
--- to be recomputed on every UPDATE, even one touching only last_verified_at.
-CREATE OR REPLACE FUNCTION jobs_before_write() RETURNS trigger LANGUAGE plpgsql AS $$
+-- 0020 + 0101: search_tsv (jobs_in only; non-IN stays NULL), region (updated on country_code/location change),
+-- and updated_at are kept by one BEFORE INSERT OR UPDATE trigger.
+CREATE OR REPLACE FUNCTION jobs_before_write() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     -- 0019's rule: only what a self-hosted copy stores bumps updated_at. A re-verification
@@ -586,16 +619,27 @@ BEGIN
     THEN
       RETURN NEW;
     END IF;
+    NEW.region := public.job_region(NEW.country_code, NEW.location);
     NEW.updated_at := CURRENT_TIMESTAMP;
+    IF NEW.region IS DISTINCT FROM 'IN' THEN
+      NEW.search_tsv := NULL;
+      RETURN NEW;
+    END IF;
     -- search_tsv is built from these alone (all of them are in the list above).
-    IF (NEW.title, NEW.company, NEW.cleaned_description, NEW.raw_description, NEW.structured_metadata)
+    IF OLD.region IS NOT DISTINCT FROM 'IN' AND OLD.search_tsv IS NOT NULL AND
+       (NEW.title, NEW.company, NEW.cleaned_description, NEW.raw_description, NEW.structured_metadata)
        IS NOT DISTINCT FROM
        (OLD.title, OLD.company, OLD.cleaned_description, OLD.raw_description, OLD.structured_metadata)
     THEN
       RETURN NEW;
     END IF;
+  ELSE
+    IF NEW.region IS DISTINCT FROM 'IN' THEN
+      NEW.search_tsv := NULL;
+      RETURN NEW;
+    END IF;
   END IF;
-  -- Must stay identical to 0011's generated expression: rows written before 0020 hold its output.
+  -- Must stay identical to 0011's generated expression for IN jobs.
   NEW.search_tsv :=
       to_tsvector('english',
           coalesce(NEW.title, '') || ' ' || coalesce(NEW.company, '') || ' ' ||
@@ -607,6 +651,28 @@ END $$;
 
 DROP TRIGGER IF EXISTS jobs_before_write ON jobs;
 CREATE TRIGGER jobs_before_write BEFORE INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_before_write();
+
+-- 0101: child-table cleanup on real DELETE (replaces FKs because PG16 cannot reference jobs(id) without region).
+CREATE OR REPLACE FUNCTION jobs_after_delete_cleanup() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.jobs WHERE id = OLD.id) THEN
+    RETURN NULL;
+  END IF;
+  DELETE FROM public.job_reports WHERE job_id = OLD.id;
+  DELETE FROM public.user_job_scores WHERE job_id = OLD.id;
+  DELETE FROM public.user_rank_scores WHERE job_id = OLD.id;
+  UPDATE public.documents SET job_id = NULL WHERE job_id = OLD.id;
+  UPDATE public.user_pipeline SET job_id = NULL WHERE job_id = OLD.id;
+  UPDATE public.user_drafts SET job_id = NULL WHERE job_id = OLD.id;
+  UPDATE public.app_feedback SET job_id = NULL WHERE job_id = OLD.id;
+  IF to_regclass('public.job_embeddings') IS NOT NULL THEN
+    DELETE FROM public.job_embeddings WHERE job_id = OLD.id;
+  END IF;
+  RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS jobs_after_delete_cleanup ON jobs;
+CREATE TRIGGER jobs_after_delete_cleanup AFTER DELETE ON jobs FOR EACH ROW EXECUTE FUNCTION jobs_after_delete_cleanup();
 
 -- 0027_account_sync: the full profile, pipeline, drafts and saved answers in the account (src/saas/sync.ts).
 ALTER TABLE user_job_scores ADD COLUMN IF NOT EXISTS verdict TEXT CHECK (verdict IN ('PASS', 'MARGINAL', 'FAIL'));
@@ -623,7 +689,7 @@ CREATE TABLE IF NOT EXISTS user_profile_details (
 CREATE TABLE IF NOT EXISTS user_pipeline (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id TEXT NOT NULL,
-    job_id UUID REFERENCES jobs(id) ON DELETE SET NULL,
+    job_id UUID,
     status TEXT NOT NULL CHECK (status IN ('SAVED', 'APPLIED', 'INTERVIEWING', 'OFFER', 'REJECTED', 'ARCHIVED')),
     applied_at TIMESTAMP WITH TIME ZONE,
     follow_up_at TIMESTAMP WITH TIME ZONE,
@@ -639,7 +705,7 @@ CREATE TABLE IF NOT EXISTS user_drafts (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     key_hash TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('resume', 'cover_letter', 'cold_email')),
-    job_id UUID REFERENCES jobs(id) ON DELETE SET NULL,
+    job_id UUID,
     data BYTEA NOT NULL,
     saved_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, key_hash)
@@ -660,7 +726,7 @@ CREATE TABLE IF NOT EXISTS app_feedback (
     kind VARCHAR(8) NOT NULL CHECK (kind IN ('bug', 'job', 'idea', 'other')),
     message TEXT NOT NULL,
     page_url TEXT,
-    job_id UUID REFERENCES jobs(id) ON DELETE SET NULL,
+    job_id UUID,
     contact_email VARCHAR(254),
     ip_hash VARCHAR(64) NOT NULL,
     user_agent TEXT,
@@ -707,7 +773,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
       WHERE jsonb_typeof(c.v) = 'string' AND btrim(c.v #>> '{}') <> '')
 $$;
 
-CREATE OR REPLACE FUNCTION jobs_promote_cols() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION jobs_promote_cols() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
   IF TG_OP = 'UPDATE' AND NEW.structured_metadata IS NOT DISTINCT FROM OLD.structured_metadata THEN
     RETURN NEW;
@@ -727,8 +793,8 @@ CREATE INDEX IF NOT EXISTS idx_jobs_job_category ON jobs (job_category);
 CREATE INDEX IF NOT EXISTS idx_jobs_seniority ON jobs (seniority);
 CREATE INDEX IF NOT EXISTS idx_jobs_yoe_min ON jobs (yoe_min);
 
--- 0031_jobs_title_tsv_index: stage 1's title pool (see migrations/0031_jobs_title_tsv_index.sql).
-CREATE INDEX IF NOT EXISTS idx_jobs_title_tsv ON jobs USING GIN (to_tsvector('english', coalesce(title, '')));
+-- 0031_jobs_title_tsv_index: stage 1's title pool (jobs_in only since 0101).
+CREATE INDEX IF NOT EXISTS idx_jobs_title_tsv ON jobs_in USING GIN (to_tsvector('english', coalesce(title, '')));
 
 -- 0032_job_groups: see migrations/0032_job_groups.sql.
 
@@ -770,7 +836,11 @@ CREATE INDEX IF NOT EXISTS idx_jobs_active_company ON jobs (LOWER(TRIM(company))
   INCLUDE (company, id, hidden_reason, country_code) WHERE status = 'active' AND is_flagged = false;
 CREATE INDEX IF NOT EXISTS idx_jobs_visible_id ON jobs (id)
   WHERE status = 'active' AND is_flagged = false AND hidden_reason IS NULL;
-ALTER TABLE jobs SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.05);
+ALTER TABLE jobs_in    SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.05);
+ALTER TABLE jobs_us    SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.05);
+ALTER TABLE jobs_eu    SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.05);
+ALTER TABLE jobs_apac  SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.05);
+ALTER TABLE jobs_other SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.05);
 
 -- 0040_admin_audit: see migrations/0040_admin_audit.sql.
 CREATE TABLE IF NOT EXISTS admin_audit (
@@ -919,7 +989,7 @@ CREATE TABLE IF NOT EXISTS autofill_label_seen (
 
 -- 0062_feed_covering_index: see migrations/0062_feed_covering_index.sql.
 CREATE INDEX IF NOT EXISTS idx_jobs_feed_cover ON jobs ((COALESCE(posted_at, created_at)) DESC NULLS LAST)
-  INCLUDE (id, country_code, workplace_type, location, group_id, company, posted_at, created_at)
+  INCLUDE (id, region, country_code, workplace_type, location, group_id, company, posted_at, created_at)
   WHERE status = 'active' AND is_flagged = false AND hidden_reason IS NULL;
 -- 0063_telegram_instant_alerts (see migrations/0063_telegram_instant_alerts.sql). Idempotent.
 ALTER TABLE telegram_links ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMP WITH TIME ZONE;
@@ -1051,11 +1121,11 @@ CREATE OR REPLACE FUNCTION company_key(c text) RETURNS text LANGUAGE sql IMMUTAB
   SELECT lower(public.company_base(c))
 $$;
 
-CREATE INDEX IF NOT EXISTS idx_jobs_active_company_key ON jobs (company_key(company), posted_at DESC NULLS LAST, created_at DESC)
+CREATE INDEX IF NOT EXISTS idx_jobs_active_company_key ON jobs (public.company_key(company), posted_at DESC NULLS LAST, created_at DESC)
   INCLUDE (company, id, hidden_reason, country_code) WHERE status = 'active' AND is_flagged = false;
 
--- 0078: location trigram index (see migrations/0078_location_trgm_index.sql)
-CREATE INDEX IF NOT EXISTS idx_jobs_location_trgm ON jobs USING gin (location gin_trgm_ops);
+-- 0078: location trigram index (jobs_in only since 0101)
+CREATE INDEX IF NOT EXISTS idx_jobs_location_trgm ON jobs_in USING gin (location gin_trgm_ops);
 
 -- 0079: visible sort index with country_code (see migrations/0080_search_accuracy_indexes.sql)
 CREATE INDEX IF NOT EXISTS idx_jobs_visible_country_sort ON jobs (country_code, (COALESCE(posted_at, created_at)) DESC NULLS LAST)
@@ -1064,7 +1134,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_visible_country_sort ON jobs (country_code, 
 -- 0081: stored per-user match scores (see migrations/0081_user_rank_scores.sql)
 CREATE TABLE IF NOT EXISTS user_rank_scores (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    job_id UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    job_id UUID NOT NULL,
     version INT NOT NULL,
     base SMALLINT NOT NULL,
     sim REAL,

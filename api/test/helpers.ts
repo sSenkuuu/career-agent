@@ -20,6 +20,7 @@ import { INDIA_PLACE_SQL_RE, hashClientIp } from '../src/app';
  */
 
 export const MEILI_TEST_INDEX = 'jobs_test';
+export const MEILI_GLOBAL_TEST_INDEX = `${MEILI_TEST_INDEX}_global`;
 const MEILI_URL = (process.env.MEILI_TEST_URL || 'http://localhost:7700').replace(/\/+$/, '');
 
 /** A reader token, like the one POST /v1/auth/session mints after the Turnstile check, bound to `ip` when given (as the hash the API stores). */
@@ -76,25 +77,24 @@ async function settled(taskUid: number): Promise<void> {
   throw new Error(`Meilisearch task ${taskUid} did not finish`);
 }
 
-// The same description expression and scope the sync worker uses (src/meili/sync.ts).
-const DESC_SQL = `LEFT(REGEXP_REPLACE(LEFT(COALESCE(j.cleaned_description, j.raw_description, ''), 20000), '\\s+', ' ', 'g'), 10000)`;
-
 export function useMeili(app: FastifyInstance): void {
   process.env.MEILI_URL = MEILI_URL;
   process.env.MEILI_INDEX = MEILI_TEST_INDEX;
   process.env.MEILI_SEARCH_INDEX = MEILI_TEST_INDEX;
-  // Never created: a search outside India throws here and takes the documented Postgres full-text fallback.
-  process.env.MEILI_WORLD_INDEX = `${MEILI_TEST_INDEX}_world`;
+  process.env.MEILI_GLOBAL_INDEX = MEILI_GLOBAL_TEST_INDEX;
+  delete process.env.MEILI_WORLD_INDEX;
 
   const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
   let ready: Promise<void> | null = null;
   let last = '';
 
   const prepare = () => (ready ??= (async () => {
-    await meili('POST', '/indexes', { uid: MEILI_TEST_INDEX, primaryKey: 'id' }).then((t) => settled(t.taskUid)).catch((e) => {
-      if (!/index_already_exists|already exists/.test(String(e.message)) && !/ 409 /.test(String(e.message))) throw e;
-    });
-    await settled((await meili('PATCH', `/indexes/${MEILI_TEST_INDEX}/settings`, desiredMeiliSettings())).taskUid);
+    for (const uid of [MEILI_TEST_INDEX, MEILI_GLOBAL_TEST_INDEX]) {
+      await meili('POST', '/indexes', { uid, primaryKey: 'id' }).then((t) => settled(t.taskUid)).catch((e) => {
+        if (!/index_already_exists|already exists/.test(String(e.message)) && !/ 409 /.test(String(e.message))) throw e;
+      });
+      await settled((await meili('PATCH', `/indexes/${uid}/settings`, desiredMeiliSettings())).taskUid);
+    }
   })());
 
   async function sync(): Promise<void> {
@@ -102,15 +102,23 @@ export function useMeili(app: FastifyInstance): void {
     const { rows: sig } = await db.query(`SELECT md5(COALESCE(string_agg(md5(j::text), '' ORDER BY j.id), '')) AS h FROM jobs j`);
     if (sig[0].h === last) return;
     const { rows } = await db.query(
-      `SELECT j.id, j.title, j.company, j.location,
-              CASE WHEN j.country_code IS NULL THEN 'IN' ELSE j.country_code END AS country_code, j.workplace_type, j.employment_type,
-              j.seniority, j.job_category, j.yoe_min, j.yoe_max, j.skills, j.cities, j.status, j.is_flagged, j.hidden_reason, j.updated_at,
-              EXTRACT(EPOCH FROM COALESCE(j.posted_at, j.created_at))::bigint AS posted, ${DESC_SQL} AS "desc"
+      `SELECT j.id, j.title, j.company, j.location, j.country_code,
+              j.workplace_type, j.employment_type, j.seniority, j.job_category, j.yoe_min, j.yoe_max,
+              j.skills, j.cities, j.status, j.is_flagged, j.hidden_reason, j.updated_at,
+              EXTRACT(EPOCH FROM COALESCE(j.posted_at, j.created_at))::bigint AS posted,
+              j.structured_metadata->>'expires_at' AS expires_at,
+              j.structured_metadata->>'requirements_summary' AS requirements_summary,
+              j.structured_metadata->>'sector' AS sector,
+              ${IN_SCOPE_SQL('$1')} AS in_scope
        FROM jobs j
-       WHERE j.status = 'active' AND j.is_flagged = false AND j.hidden_reason IS NULL AND ${IN_SCOPE_SQL('$1')}`,
+       WHERE j.status = 'active' AND j.is_flagged = false AND j.hidden_reason IS NULL`,
       [INDIA_PLACE_SQL_RE]);
+    const inDocs = rows.filter((r) => r.in_scope).map((r) => jobToMeiliDoc({ ...r, country_code: r.country_code ?? 'IN' }));
+    const globalDocs = rows.filter((r) => !r.in_scope).map(jobToMeiliDoc);
     await settled((await meili('DELETE', `/indexes/${MEILI_TEST_INDEX}/documents`)).taskUid);
-    if (rows.length > 0) await settled((await meili('POST', `/indexes/${MEILI_TEST_INDEX}/documents?primaryKey=id`, rows.map(jobToMeiliDoc))).taskUid);
+    await settled((await meili('DELETE', `/indexes/${MEILI_GLOBAL_TEST_INDEX}/documents`)).taskUid);
+    if (inDocs.length > 0) await settled((await meili('POST', `/indexes/${MEILI_TEST_INDEX}/documents?primaryKey=id`, inDocs)).taskUid);
+    if (globalDocs.length > 0) await settled((await meili('POST', `/indexes/${MEILI_GLOBAL_TEST_INDEX}/documents?primaryKey=id`, globalDocs)).taskUid);
     last = sig[0].h;
   }
 

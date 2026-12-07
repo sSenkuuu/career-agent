@@ -18,8 +18,11 @@ async function signIn(): Promise<{ id: string; cookie: string }> {
 }
 async function seedJob(fields: Record<string, unknown> = {}, meta?: object): Promise<string> {
   const id = crypto.randomUUID();
+  const { jobRegion } = await import('../src/region');
   const row: Record<string, unknown> = {
-    id, job_fingerprint: computeJobFingerprint(`https://x.test/${id}`), company: `Co ${id.slice(0, 6)}`, title: 'Software Engineer',
+    id, job_fingerprint: computeJobFingerprint(`https://x.test/${id}`),
+    region: fields.region ?? jobRegion(fields.country_code as string | undefined, fields.location as string | undefined),
+    company: `Co ${id.slice(0, 6)}`, title: 'Software Engineer',
     url: `https://x.test/${id}`, ...fields, ...(meta ? { structured_metadata: JSON.stringify(meta) } : {}),
   };
   const cols = Object.keys(row);
@@ -293,8 +296,8 @@ describe('seeder flags and aggregator credit (0035)', () => {
     await seedJob({ title: 'Anywhere Us', country_code: 'US' });
     for (const url of ['/v1/jobs?anywhere=1', '/v1/jobs?q=anywhere&anywhere=1', '/v1/jobs/default?anywhere=1']) {
       const res = await get(url, { 'cf-ipcountry': 'US' });
-      // Words with no country are answered by the India index (src/app.ts searchJobRowsUncached), so only the India job.
-      expect(titles(res), url).toEqual(url.includes('q=') ? ['Anywhere In'] : ['Anywhere In', 'Anywhere Us']);
+      // Worldwide search federates jobs_in + jobs_global, so both Anywhere In and Anywhere Us match.
+      expect(titles(res).sort(), url).toEqual(['Anywhere In', 'Anywhere Us']);
       expect(res.json(), url).toMatchObject({ country: null, country_source: null });
     }
   });

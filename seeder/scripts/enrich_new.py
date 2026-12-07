@@ -32,6 +32,7 @@ sys.path.insert(0, str(SEEDER / "scripts"))
 os.environ.setdefault("GEMINI_MODELS", "gemini-3.1-flash-lite,gemini-3.5-flash-lite")
 
 from extractor import ai_extractor as ax  # noqa: E402
+from extractor import rules_extract  # noqa: E402
 from extractor.site_facts import locations, site_facts  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
@@ -86,7 +87,7 @@ def pack(jobs, budget=180000, max_jobs=int(os.getenv("ENRICH_MAX_JOBS", "115")))
 
 
 def fan(meta, r, rep):
-    """The rep's metadata for one job: cities / location_country from this job's own location."""
+    """The rep's metadata for one job: cities / location_country from this job's own location, plus compact summary/sector."""
     m = copy.deepcopy(meta)
     fields = [k for k in m.get("site_fields") or [] if k not in PER_JOB]
     own = locations(r.get("location"), r.get("detail_locations"))
@@ -100,6 +101,21 @@ def fan(meta, r, rep):
         m["site_fields"] = sorted(set(fields))
     else:
         m.pop("site_fields", None)
+    text = r.get("text") or r.get("markdown") or ""
+    if "rules" not in m and (r.get("title") or text):
+        rules = rules_extract.extract(r.get("title") or "", text, r.get("location"))
+        rules_extract.promote(m, rules)
+    req = m.get("requirements_summary")
+    if isinstance(req, str) and req.strip():
+        m["requirements_summary"] = " ".join(req.replace("\x00", "").split())[:150].rstrip() or None
+    elif r.get("title") or text:
+        summary = rules_extract.summarize_requirements(r.get("title") or "", r.get("company") or "", text, m.get("rules"))
+        if summary:
+            m["requirements_summary"] = summary
+    if not m.get("sector"):
+        sec = rules_extract.detect_sector(r.get("title") or "", r.get("company") or "", m.get("tech_stack") or [])
+        if sec:
+            m["sector"] = sec
     return m
 
 

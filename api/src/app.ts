@@ -37,7 +37,8 @@ import { tierFilter, companyKeysFor } from './search/companytier';
 import { parseOperators } from './search/operators';
 import { checkParams } from './search/queryParams';
 import { parseFacetsParam } from './search/facets';
-import { meiliSearchJobs, escapeMeiliString, isMeiliEnabled, isMeiliUnavailableError, getMeiliClient, MeiliSearchError } from './meili';
+import { meiliSearchJobs, resolveMeiliTargets, escapeMeiliString, isMeiliEnabled, isMeiliUnavailableError, getMeiliClient, MeiliSearchError } from './meili';
+import { regionPredicate } from './region';
 import { buildPlan, cheapPlan, flagsSql, hasQuoted, isFull, loosePlan, citiesCond, rankRows, rarity, scoreCand, strongestUnits, suggestions, textCond, windowHits, windowSize, windowTier, type Cand, type Frag, type Plan } from './search/rank';
 import {
   CAP_REASON, cacheControlFor, chargeQuota, principalFor, quotaExhausted, resultCaps, secondsToUtcMidnight, seoPrincipalFor,
@@ -542,6 +543,41 @@ function validateStructuredMetadata(meta: unknown): Record<string, any> | null {
     }
   }
 
+  // core_title, job_category, employment_type, degree_required, sector
+  if (typeof raw.core_title === 'string' && raw.core_title.trim().length > 0) {
+    clean.core_title = sanitizeText(raw.core_title).slice(0, 100);
+  }
+  if (typeof raw.job_category === 'string' && raw.job_category.trim().length > 0) {
+    clean.job_category = sanitizeText(raw.job_category).toLowerCase().slice(0, 64);
+  }
+  if (typeof raw.employment_type === 'string' && raw.employment_type.trim().length > 0) {
+    clean.employment_type = sanitizeText(raw.employment_type).toLowerCase().slice(0, 32);
+  }
+  if (typeof raw.degree_required === 'string' && raw.degree_required.trim().length > 0) {
+    clean.degree_required = sanitizeText(raw.degree_required).toLowerCase().slice(0, 32);
+  }
+  if (typeof raw.sector === 'string' && isValidSectorId(raw.sector.trim())) {
+    clean.sector = raw.sector.trim().toLowerCase();
+  }
+  if (typeof raw.requirements_summary === 'string' && raw.requirements_summary.trim().length > 0) {
+    clean.requirements_summary = sanitizeText(raw.requirements_summary).replace(/\s+/g, ' ').trim().slice(0, 150).trimEnd();
+  }
+  if (Array.isArray(raw.cities)) {
+    clean.cities = raw.cities
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .map((s) => sanitizeText(s).slice(0, 60))
+      .slice(0, 10);
+  }
+  if (Number.isInteger(raw.schema_version) && raw.schema_version >= 0) {
+    clean.schema_version = raw.schema_version;
+  }
+  if (typeof raw.enriched_at === 'string' && raw.enriched_at.trim().length > 0) {
+    clean.enriched_at = sanitizeText(raw.enriched_at).slice(0, 64);
+  }
+  if (typeof raw.enrich_model === 'string' && raw.enrich_model.trim().length > 0) {
+    clean.enrich_model = sanitizeText(raw.enrich_model).slice(0, 64);
+  }
+
   // rules: the seeder's rule-based extraction (its extractor/rules_extract.py), which the matcher's experience filter
   // reads when the AI gave no years. Same shape, no other keys.
   if (raw.rules && typeof raw.rules === 'object' && !Array.isArray(raw.rules)) {
@@ -712,6 +748,7 @@ const flagParam = (v: unknown) => v === '1' || v === 'true';
 export async function defaultFeed(country?: string | null, includeHidden = false): Promise<any[]> {
   const key = `default:${country ?? ''}:${includeHidden ? 'all' : 'visible'}`;
   const cond = country ? countryCondition([country]) : null;
+  const reg = country ? regionPredicate('', [country]) : null;
   // The newest FEED_WINDOW postings (an index walk) first, then one per company: grouping all 1.2M active jobs took 40 s.
   // A window holds the newest posting of every company in it, so the top DEFAULT_FEED_SIZE companies are the same as before
   // unless fewer than that many companies post in the window (then the feed is shorter, not slower).
@@ -723,7 +760,7 @@ export async function defaultFeed(country?: string | null, includeHidden = false
     WITH win AS (
       SELECT id, company, posted_at, created_at, country_code, location, COALESCE(posted_at, created_at) AS sort_at
       FROM jobs
-      WHERE is_flagged = false AND status = 'active'${includeHidden ? '' : ' AND hidden_reason IS NULL'}${cond && !late ? ` AND (${cond.sql})` : ''}
+      WHERE is_flagged = false AND status = 'active'${includeHidden ? '' : ' AND hidden_reason IS NULL'}${reg ? ` AND ${reg}` : ''}${cond && !late ? ` AND (${cond.sql})` : ''}
       ORDER BY COALESCE(posted_at, created_at) DESC NULLS LAST LIMIT ${late ? FEED_WINDOW * 3 : FEED_WINDOW}
     ), newest AS (
       SELECT DISTINCT ON (company_key(company)) id, sort_at
@@ -811,12 +848,16 @@ app.get('/v1/jobs/suggest', { config: { budget: BUDGETS.suggest } }, async (requ
     if (hit && hit.until > Date.now()) return { suggestions: hit.suggestions };
     const titlesP = (async () => {
       const client = getMeiliClient();
-      const world = country !== null && country !== 'IN';
-      const res = await client.search<{ title?: string }>(world ? (process.env.MEILI_WORLD_INDEX || 'jobs') : (process.env.MEILI_SEARCH_INDEX || client.index), {
-        q, limit: 30, matchingStrategy: 'all', attributesToSearchOn: ['title'], attributesToRetrieve: ['title'],
-        ...(country ? { filter: `country = ${escapeMeiliString(country)}` } : {}),
-      });
-      return pickTitles(res.hits, q);
+      const targets = resolveMeiliTargets(client, country ? [country] : []);
+      const responses = await Promise.all(
+        targets.map((t) =>
+          client.search<{ title?: string }>(t.index, {
+            q, limit: 30, matchingStrategy: 'all', attributesToSearchOn: ['title'], attributesToRetrieve: ['title'],
+            ...(t.countries.length === 1 ? { filter: `country = ${escapeMeiliString(t.countries[0])}` } : {}),
+          })
+        )
+      );
+      return pickTitles(responses.flatMap((r) => r.hits), q);
     })();
     const companiesP = loadCompanyIndex().then((i) => rankCompanies(i.companies, q)).catch(() => [] as Suggestion[]);
     const [titles, companies] = await Promise.all([titlesP, companiesP]);
@@ -919,8 +960,6 @@ export interface SearchMeta {
   full_matches?: number;
   /** A time budget ran out: this is the best found so far, not everything. */
   partial?: true;
-  /** `slower_outside_india`: the words were searched in the database, not the search engine, because the country is not India (beta). */
-  note?: 'slower_outside_india';
 }
 export type SearchResult = {
   rows: any[];
@@ -968,6 +1007,10 @@ export function jobFilter(search: JobSearch, hasText: boolean): { where: string;
   if (cc) {
     where += ` AND (${cc.sql})`;
     params.push(...cc.params);
+  }
+  const rp = regionPredicate('', countries);
+  if (rp) {
+    where += ` AND ${rp}`;
   }
   // Filters from `nl=` that have columns (migration 0030). Its skills are scored words, not filters (see the route).
   const alsoRemote = nlf.remote && !nlf.workplace; // "remote ok": the city OR a remote job
@@ -1042,26 +1085,18 @@ async function searchJobRowsUncached(search: JobSearch): Promise<SearchResult> {
   const { qTerms, softTerms = [], includeExcerpt = false, sort, limit, offset, pref = {}, countries, sector } = search;
   const hasSector = Boolean(sector && sector.length > 0);
   const hasText = qTerms.length + softTerms.length > 0;
-  // jobs_in holds India; other countries are served by the frozen full index (jobs), then Postgres full-text if it fails.
-  let outsideIndia = hasText && countries.length > 0 && !countries.includes('IN');
-  // Self-host without MEILI_URL: words go to Postgres full-text (search_tsv), the fallback the world index uses below.
-  if (SELFHOST && hasText && !hasSector && !isMeiliEnabled()) outsideIndia = true;
-  else if (hasText || hasSector) {
+  // Self-host without MEILI_URL: words go to Postgres full-text (search_tsv).
+  const selfhostText = SELFHOST && hasText && !hasSector && !isMeiliEnabled();
+  if (!selfhostText && (hasText || hasSector)) {
     if (!isMeiliEnabled()) {
       throw new MeiliSearchError('Search is temporarily unavailable. Please try again in a few moments.', 'search_unavailable', 503);
     }
-    const world = countries.length > 0 && !countries.includes('IN');
-    try {
-      return await meiliSearchJobs(getMeiliClient(), search, undefined, world ? (process.env.MEILI_WORLD_INDEX || 'jobs') : undefined);
-    } catch (e) {
-      if (!world || !hasText) throw e;
-      outsideIndia = true;
-    }
+    return await meiliSearchJobs(getMeiliClient(), search);
   }
   const filter = jobFilter(search, false);
   let { where } = filter;
   const params = [...filter.params];
-  if (outsideIndia) {
+  if (selfhostText) {
     where += ` AND search_tsv @@ websearch_to_tsquery('english', ?)`;
     params.push([...qTerms, ...softTerms].join(' '));
   }
@@ -1101,7 +1136,7 @@ async function searchJobRowsUncached(search: JobSearch): Promise<SearchResult> {
 
   // A precomputed ranked list (feedSnapshots.ts) answers the broad default-order feeds with a 51-row key range; any other
   // search, a stale or missing snapshot, or an error runs the live query below.
-  const snapKey = search.mustSkills?.length || outsideIndia || search.includeUnstated === false ? null : snapKeyFor({ ...search, countries });
+  const snapKey = search.mustSkills?.length || selfhostText || search.includeUnstated === false ? null : snapKeyFor({ ...search, countries });
   const fromSnapshot = async (): Promise<any[] | null> => {
     if (!snapKey || !(await snapshotFresh(snapKey))) return null;
     try {
@@ -1132,7 +1167,6 @@ async function searchJobRowsUncached(search: JobSearch): Promise<SearchResult> {
   const totalCapped = Boolean(c && Number(c.n) > COUNT_CAP);
   return {
     rows: dedupeRows(found, (r: any) => Date.parse(r.posted_at) || 0), total: c ? (totalCapped ? COUNT_CAP : Number(c.total ?? 0)) : null, ...(totalCapped ? { totalCapped } : {}),
-    ...(outsideIndia ? { search: { mode: 'all' as const, terms: [], expanded: [], suggestions: [], note: 'slower_outside_india' as const } } : {}),
     search_ms: Math.max(1, Date.now() - t0),
   };
 }

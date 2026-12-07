@@ -6,11 +6,12 @@ export interface MeiliJobDoc {
   title: string;
   company: string;
   skills: string[];
-  desc: string;
+  requirements_summary: string | null;
   location: string | null;
   country: string | null;
   cities: string[];
   workplace_type: string | null;
+  remote: boolean;
   employment_type: string | null;
   seniority: string | null;
   job_category: string | null;
@@ -18,15 +19,16 @@ export interface MeiliJobDoc {
   yoe_max: number | null;
   company_key: string;
   posted: number;
+  expires_at: number | null;
   sector: string | null;
 }
 
-/** Indexed description length: the first part carries the title, requirements and skills; the tail is benefits and boilerplate. */
-export const DESC_CHARS = 10000;
+export const REQUIREMENTS_SUMMARY_CHARS = 150;
 
-export function cleanDescription(text: string | null | undefined): string {
-  if (!text) return '';
-  return text.replace(/\s+/g, ' ').trim().slice(0, DESC_CHARS);
+export function cleanSummary(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const s = text.replace(/\u0000/g, '').replace(/\s+/g, ' ').trim().slice(0, REQUIREMENTS_SUMMARY_CHARS).trimEnd();
+  return s || null;
 }
 
 export function isVisibleJob(job: {
@@ -35,6 +37,17 @@ export function isVisibleJob(job: {
   hidden_reason?: string | null;
 }): boolean {
   return job.status === 'active' && !job.is_flagged && job.hidden_reason == null;
+}
+
+function parseEpochSeconds(val: unknown): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number' && Number.isFinite(val)) return Math.floor(val);
+  if (typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val.trim())) {
+    const n = Number(val.trim());
+    return Number.isFinite(n) ? Math.floor(n) : null;
+  }
+  const ms = Date.parse(String(val));
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
 export function jobToMeiliDoc(row: any): MeiliJobDoc {
@@ -54,18 +67,21 @@ export function jobToMeiliDoc(row: any): MeiliJobDoc {
     ? row.cities.filter((c: unknown): c is string => typeof c === 'string' && c.trim().length > 0)
     : [];
 
-  const rawDesc = row.desc !== undefined ? row.desc : (row.cleaned_description || row.raw_description || '');
+  const workplaceType = row.workplace_type ? String(row.workplace_type).toLowerCase() : null;
+  const rawSummary = row.requirements_summary ?? row.structured_metadata?.requirements_summary ?? null;
+  const rawSector = row.sector ?? row.structured_metadata?.sector ?? null;
 
   return {
     id: String(row.id),
     title: String(row.title || ''),
     company: String(row.company || ''),
     skills,
-    desc: cleanDescription(rawDesc),
+    requirements_summary: cleanSummary(typeof rawSummary === 'string' ? rawSummary : null),
     location: row.location ? String(row.location) : null,
     country: row.country || row.country_code ? String(row.country || row.country_code).toUpperCase() : null,
     cities,
-    workplace_type: row.workplace_type ? String(row.workplace_type) : null,
+    workplace_type: workplaceType,
+    remote: workplaceType === 'remote',
     employment_type: row.employment_type ? String(row.employment_type) : null,
     seniority: row.seniority ? String(row.seniority).toLowerCase() : null,
     job_category: row.job_category ? String(row.job_category).toLowerCase() : null,
@@ -73,13 +89,13 @@ export function jobToMeiliDoc(row: any): MeiliJobDoc {
     yoe_max: row.yoe_max !== null && row.yoe_max !== undefined && Number.isFinite(Number(row.yoe_max)) ? Number(row.yoe_max) : null,
     company_key: row.company_key ? String(row.company_key) : companyKey(String(row.company || '')),
     posted: postedEpoch,
-    sector: row.sector !== undefined && row.sector !== null
-      ? String(row.sector)
+    expires_at: parseEpochSeconds(row.expires_at ?? row.structured_metadata?.expires_at),
+    sector: rawSector !== null && rawSector !== ''
+      ? String(rawSector).toLowerCase()
       : detectSector({
           title: row.title,
           company: row.company,
           skills,
-          desc: rawDesc,
         }),
   };
 }

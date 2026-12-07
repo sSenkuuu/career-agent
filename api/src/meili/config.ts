@@ -2,6 +2,7 @@ export interface MeiliConfig {
   url: string;
   key: string;
   index: string;
+  globalIndex: string;
 }
 
 export function getMeiliConfig(): MeiliConfig {
@@ -9,6 +10,7 @@ export function getMeiliConfig(): MeiliConfig {
     url: (process.env.MEILI_URL || '').replace(/\/+$/, ''),
     key: process.env.MEILI_KEY || '',
     index: process.env.MEILI_INDEX || 'jobs',
+    globalIndex: process.env.MEILI_GLOBAL_INDEX || process.env.MEILI_WORLD_INDEX || 'jobs_global',
   };
 }
 

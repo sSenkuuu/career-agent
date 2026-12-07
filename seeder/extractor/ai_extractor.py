@@ -457,7 +457,7 @@ BOOL_FIELDS = ("is_expired", "visa_sponsorship", "has_equity", "clearance_requir
 # field -> (max items, max chars per item)
 LIST_FIELDS = {"tech_stack": (20, 60), "required_skills": (15, 80), "cities": (10, 60), "degree_fields": (8, 80),
                "certifications_required": (10, 100), "benefits": (12, 100)}
-STR_FIELDS = {"core_title": 100, "requirements_summary": 300}
+STR_FIELDS = {"core_title": 100, "requirements_summary": 150}
 KEY_POINTS = (5, 120)
 
 
@@ -596,7 +596,7 @@ degree_required: {degree_required}
 degree_fields: ["B.E./B.Tech in CS/IT" = ["Computer Science","Information Technology"]]
 certifications_required, benefits: [string]
 travel_percentage: number; visa_sponsorship, has_equity, clearance_required: bool
-requirements_summary: 1-2 factual sentences, max 300 chars, plain text{kp}"""
+requirements_summary: 1 concise factual sentence, max 150 chars, plain text (domain context + core skills/experience, no JD boilerplate){kp}"""
 
 
 def _spec() -> str:
@@ -611,7 +611,7 @@ _EXAMPLE = ('{"is_expired":false,"core_title":"Software Engineer","job_category"
             '"salary_max":null,"currency":null,"salary_period":null,"notice_period_days":null,"shift":null,'
             '"degree_required":"bachelors","degree_fields":["Computer Science"],"certifications_required":[],'
             '"benefits":[],"travel_percentage":null,"visa_sponsorship":null,"has_equity":null,'
-            '"clearance_required":null,"requirements_summary":"3+ years of Python; B.Tech in CS."%s}')
+            '"clearance_required":null,"requirements_summary":"3+ yrs Python APIs in fintech payments; B.Tech in CS."%s}')
 
 
 def _example() -> str:

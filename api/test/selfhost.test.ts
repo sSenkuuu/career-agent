@@ -79,7 +79,7 @@ describe('guards', () => {
   it('the job index needs no reader token', async () => {
     expect((await call('GET', '/v1/jobs/default')).statusCode).toBe(200);
     // No MEILI_URL in self-host: words are matched by Postgres full-text.
-    await pool.query(`INSERT INTO jobs (id, job_fingerprint, company, title, url, raw_description) VALUES (gen_random_uuid(), 'fp-sh-1', 'Acme', 'Backend Engineer', 'https://x.example/1', 'Go and Postgres')`);
+    await pool.query(`INSERT INTO jobs (id, job_fingerprint, region, country_code, company, title, url, raw_description) VALUES (gen_random_uuid(), 'fp-sh-1', 'IN', 'IN', 'Acme', 'Backend Engineer', 'https://x.example/1', 'Go and Postgres')`);
     const r = (await call('GET', '/v1/jobs?q=engineer')).json();
     expect(r.jobs.map((j: any) => j.title)).toEqual(['Backend Engineer']);
   });

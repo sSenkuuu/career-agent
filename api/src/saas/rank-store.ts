@@ -124,8 +124,11 @@ export interface Queryable { query: (sql: string, params?: unknown[]) => Promise
 /** The cap, in SQL: keeps the best `max` rows of one version, the same order trimRows keeps. */
 export async function trimStored(q: Queryable, userId: string, version: number, max = rankStoreMax()): Promise<void> {
   await q.query(
-    `DELETE FROM user_rank_scores WHERE user_id = $1 AND version = $2 AND job_id IN (
-       SELECT job_id FROM user_rank_scores WHERE user_id = $1 AND version = $2 ORDER BY score DESC, job_id OFFSET $3)`,
+    `WITH doomed AS MATERIALIZED (
+       SELECT job_id FROM user_rank_scores WHERE user_id = $1 AND version = $2 ORDER BY score DESC, job_id OFFSET $3
+     )
+     DELETE FROM user_rank_scores r USING doomed d
+     WHERE r.user_id = $1 AND r.version = $2 AND r.job_id = d.job_id`,
     [userId, version, max]
   );
 }
