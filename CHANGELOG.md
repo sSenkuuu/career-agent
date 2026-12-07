@@ -20,6 +20,7 @@ All notable changes to CareerAgent's server stack (api, web app, crawler). The C
 - api / web: lower the Free (`basic`) background match ranking cap from `1,000` to `500` (`depthCap('basic')`) and clarify the Free vs Pro comparison on `/pricing` ("Everything in Free, plus:" and uncapped location ranking on Pro).
 - web (mobile): compact `<640px` navbar and search bar height, combine `Jobs | For you` tabs with `Evaluate` and `Sort` onto a single row, fix `Evaluate top` popover positioning and card spacing, and show a toast on clean batch evaluation completion.
 - web / api: keep mobile search pills and input on a single horizontally scrollable row with a pinned clear button, and accelerate `For you` keyword searches with strict Meilisearch term matching, country filtering, and faster Postgres rank-store joins.
+- api: keep `For you` searches consistently sub-second via parallel Meilisearch and stored-score reads, bounded Postgres `BitmapAnd` fallback for broad (`>= 5,000` hit) queries, non-India inline text fallback, comma-normalized multi-term queries, and a read-only steady-state `ensureRank` path.
 
 ## [0.1.1] - 2026-11-30
 

@@ -284,7 +284,7 @@ export async function stage1(
   // Free text: try Meilisearch first for speed; on miss/truncation/error fall back to Postgres websearch_to_tsquery / ILIKE.
   let search: string | null = null, searchClause = '';
   let meiliIds: string[] | null = null;
-  const q = f.q?.trim();
+  const q = f.q ? normalizeCandidateQuery(f.q) : '';
   if (q) {
     const searchCountry = f.country || (p.open_to ? undefined : p.country);
     meiliIds = await meiliIdsForQuery(q, searchCountry, log);
@@ -294,8 +294,19 @@ export async function stage1(
     } else {
       meiliIds = null;
       const { rows } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
-      if (rows[0].n > 0) { search = q; searchClause = ` AND j.search_tsv @@ websearch_to_tsquery('english', ${next(q)})`; where += searchClause; }
-      else where += ` AND (j.title ILIKE ${next(`%${escapeLike(q)}%`)} OR j.company ILIKE $${params.length})`;
+      if (rows[0].n > 0) {
+        search = q;
+        const tsq = `websearch_to_tsquery('english', ${next(q)})`;
+        if (searchCountry === 'IN') {
+          searchClause = ` AND j.search_tsv @@ ${tsq}`;
+        } else {
+          const inlineTsv = `to_tsvector('english', coalesce(j.title, '') || ' ' || coalesce(j.company, '') || ' ' || coalesce(j.location, '') || ' ' || coalesce(array_to_string(j.skills, ' '), ''))`;
+          searchClause = ` AND (j.search_tsv @@ ${tsq} OR (j.search_tsv IS NULL AND ${inlineTsv} @@ ${tsq}))`;
+        }
+        where += searchClause;
+      } else {
+        where += ` AND (j.title ILIKE ${next(`%${escapeLike(q)}%`)} OR j.company ILIKE $${params.length})`;
+      }
     }
   }
   // The list (minScore set) never returns descriptions and scores on skills when a job has them: reading ~600 whole
@@ -336,16 +347,15 @@ export async function stage1(
       return rows;
     }
     if (search) {
-      // f.q is a real query, selective enough to rank its matches by ts_rank_cd: the KEYWORD_POOL newest, ids only, then
-      // only the `fetch` winners read in full (0b74984: 3.8 s -> 0.96 s warm on prod).
+      // f.q is a real query: pool newest title hits first, then body hits if needed, and rank on inline title tsvector
+      // (avoiding 4,000 TOAST search_tsv reads since stage1 re-ranks the returned pool by matchScore).
       const t = `websearch_to_tsquery('english', ${nextK(search)})`;
-      // A stemmed broad word matches most of the corpus (160k jobs for "accountant"): the newest KEYWORD_POOL whose TITLE
-      // matches (GIN) first, the newest body matches only when those are fewer. Only the pooled ids are ranked.
-      const titleWhere = where.replace(searchClause, searchClause.replace('j.search_tsv', "to_tsvector('english', coalesce(j.title, ''))"));
+      const poolLimit = Math.min(Math.max(fetch * 2, 500), Math.min(KEYWORD_POOL, 1000));
+      const titleWhere = where.replace(searchClause, ` AND to_tsvector('english', coalesce(j.title, '')) @@ ${t}`);
       const { rows } = await withStage('stage1.keyword_search', pool.query(
-        `WITH tt AS (SELECT j.id ${from} WHERE ${titleWhere} ORDER BY j.created_at DESC LIMIT ${KEYWORD_POOL}),
-         bb AS (SELECT j.id ${from} WHERE ${where} AND (SELECT count(*) FROM tt) < ${KEYWORD_POOL} ORDER BY j.created_at DESC LIMIT ${KEYWORD_POOL}),
-         kw AS (SELECT j.id, ts_rank_cd(j.search_tsv, ${t}, 33) AS kw_rank FROM (SELECT id FROM tt UNION SELECT id FROM bb) c JOIN jobs j ON j.id = c.id),
+        `WITH tt AS (SELECT j.id ${from} WHERE ${titleWhere} ORDER BY j.created_at DESC LIMIT ${poolLimit}),
+         bb AS (SELECT j.id ${from} WHERE ${where} AND (SELECT count(*) FROM tt) < ${poolLimit} ORDER BY j.created_at DESC LIMIT ${poolLimit}),
+         kw AS (SELECT j.id, ts_rank_cd(to_tsvector('english', coalesce(j.title, '')), ${t}, 33) AS kw_rank FROM (SELECT id FROM tt UNION SELECT id FROM bb) c JOIN jobs j ON j.id = c.id),
          top AS (SELECT id, kw_rank FROM kw ORDER BY kw_rank DESC, id LIMIT ${nextK(fetch)})
          ${select} ${from} JOIN top ON top.id = j.id ORDER BY top.kw_rank DESC, j.id`, kp
       ));
@@ -852,22 +862,28 @@ export const clearCandidatesMemoryCache = () => candShortCache.clear();
  * cap; ordered by the shown score, then the stored estimate, similarity, posting date, id (compareCandidates' order).
  * Returns the page's job ids and their stored similarity (limit + 1 rows are read to know has_more).
  */
+/** Normalizes comma-separated search pills (outside quotes) into spaces so multi-term queries match Jobs. */
+export const normalizeCandidateQuery = (q: string): string =>
+  q.replace(/"[^"]*"|,+|\s+/g, (m) => (m.startsWith('"') ? m : ' ')).trim();
+
 const MEILI_ID_LIMIT = 5000;
 const MEILI_MATCHING_TIMEOUT_MS = 1500;
 /** Fast candidate ID lookup via Meilisearch when enabled; returns null on miss/truncation/error so Postgres search_tsv handles it. */
 async function meiliIdsForQuery(q: string, country?: string, log?: FastifyBaseLogger): Promise<string[] | null> {
   if (!isMeiliEnabled()) return null;
+  const cleanQ = normalizeCandidateQuery(q);
+  if (!cleanQ) return null;
   try {
     const client = getMeiliClient();
     const targets = resolveMeiliTargets(client, country ? [country] : []);
-    const matchingStrategy: 'all' | 'last' = /\bOR\b/i.test(q) ? 'last' : 'all';
+    const matchingStrategy: 'all' | 'last' = /\bOR\b/i.test(cleanQ) ? 'last' : 'all';
     const responses = await Promise.all(
       targets.map((t) => {
         const filter = t.countries.length > 0
           ? buildMeiliFilter({ countries: t.countries } as any, { nullCountryIsIndia: t.nullCountryIsIndia })
           : '';
         return client.search<{ id: string }>(t.index, {
-          q,
+          q: cleanQ,
           ...(filter ? { filter } : {}),
           matchingStrategy,
           limit: MEILI_ID_LIMIT,
@@ -894,9 +910,61 @@ export async function rankedPage(
   userId: string, p: Profile, f: CandidateFilters, offset: number, limit: number, version: number, log?: FastifyBaseLogger
 ): Promise<{ ids: string[]; sims: Map<string, number>; has_more: boolean; total: number | null }> {
   const minScore = p.min_score ?? DEFAULT_MIN_SCORE;
-  const params: unknown[] = [userId];
+  const bar = rankAllBar(minScore);
+  const q = f.q ? normalizeCandidateQuery(f.q) : '';
+  const searchCountry = f.country || (p.open_to ? undefined : p.country);
+
+  // Fetch surviving rank/AI scores in parallel with Meilisearch lookup so Phase 2 filters jobs by a fixed
+  // uuid[] array (triggering BitmapAnd with idx_jobs_search_tsv, zero TOAST reads on misses, and zero LLVM JIT).
+  const scoresSql = f.ai_only
+    ? `SELECT s.job_id, r.score AS est, r.sim, s.score AS ai, s.score AS shown
+       FROM user_job_scores s
+       LEFT JOIN user_rank_scores r ON r.user_id = $1 AND r.version = $2 AND r.job_id = s.job_id
+       WHERE s.user_id = $1 AND s.score >= $3 AND s.score > 0`
+    : `WITH s AS (SELECT job_id, score FROM user_job_scores WHERE user_id = $1)
+       SELECT r.job_id, r.score AS est, r.sim, s.score AS ai,
+              COALESCE(s.score, r.score) AS shown
+       FROM user_rank_scores r LEFT JOIN s ON s.job_id = r.job_id
+       WHERE r.user_id = $1 AND r.version = $2
+         AND (CASE WHEN s.score IS NOT NULL THEN s.score >= $3 AND s.score > 0
+                   ELSE r.base >= $4 AND r.score > 0 END)
+       UNION ALL
+       SELECT s.job_id, NULL::smallint AS est, NULL::real AS sim, s.score AS ai, s.score AS shown
+       FROM s
+       WHERE s.score >= $3 AND s.score > 0
+         AND NOT EXISTS (SELECT 1 FROM user_rank_scores r WHERE r.user_id = $1 AND r.version = $2 AND r.job_id = s.job_id)`;
+  const scoresParams = f.ai_only ? [userId, version, minScore] : [userId, version, minScore, bar];
+
+  const [meili, scoresRes] = await Promise.all([
+    q ? meiliIdsForQuery(q, searchCountry, log) : Promise.resolve(null),
+    pool.query<{ job_id: string; est: number | null; sim: number | null; ai: number | null; shown: number }>(scoresSql, scoresParams),
+  ]);
+
+  if (meili && meili.length === 0 && searchCountry && searchCountry !== 'IN') {
+    return { ids: [], sims: new Map(), has_more: false, total: offset === 0 ? 0 : null };
+  }
+
+  const scoreMap = new Map<string, { est: number | null; sim: number | null; ai: number | null; shown: number }>();
+  for (const row of scoresRes.rows) {
+    scoreMap.set(row.job_id, {
+      est: row.est != null ? Number(row.est) : null,
+      sim: row.sim != null ? Number(row.sim) : null,
+      ai: row.ai != null ? Number(row.ai) : null,
+      shown: Number(row.shown),
+    });
+  }
+  if (scoreMap.size === 0) {
+    return { ids: [], sims: new Map(), has_more: false, total: offset === 0 ? 0 : null };
+  }
+
+  const meiliHit = Boolean(meili && meili.length > 0);
+  const targetIds = meiliHit ? meili!.filter((id) => scoreMap.has(id)) : Array.from(scoreMap.keys());
+  if (targetIds.length === 0) {
+    return { ids: [], sims: new Map(), has_more: false, total: offset === 0 ? 0 : null };
+  }
+
+  const params: unknown[] = [targetIds];
   const next = (v: unknown) => `$${params.push(v)}`;
-  const ver = next(version), min = next(minScore), bar = next(rankAllBar(minScore));
   let where = hardFilters(p, next);
   if (f.company) where += ` AND j.company ILIKE ${next(`%${escapeLike(f.company)}%`)}`;
   if (f.country) {
@@ -907,53 +975,76 @@ export async function rankedPage(
   if (f.workplace_type) where += ` AND j.workplace_type = ${next(f.workplace_type)}`;
   if (!f.include_hidden) where += ` AND j.hidden_reason IS NULL`;
   if (f.posted_within_days) where += ` AND COALESCE(j.posted_at, j.created_at) >= now() - (INTERVAL '1 day' * ${next(f.posted_within_days)}::int)`;
-  const q = f.q?.trim();
-  let meiliRef: string | null = null;
-  if (q) {
-    const searchCountry = f.country || (p.open_to ? undefined : p.country);
-    const meili = await meiliIdsForQuery(q, searchCountry, log);
-    if (meili && meili.length > 0) {
-      meiliRef = next(meili);
-      where += ` AND j.id = ANY(${meiliRef}::uuid[])`;
-    } else if (meili && meili.length === 0 && searchCountry && searchCountry !== 'IN') {
-      return { ids: [], sims: new Map(), has_more: false, total: 0 };
+
+  const cols = `j.id, ${GROUP_KEY('j.')} AS gk, EXTRACT(EPOCH FROM COALESCE(j.posted_at, j.created_at)) AS posted_s,
+    COALESCE(CASE t.tier WHEN 'product' THEN ${TIER_BOOST.product} WHEN 'mnc' THEN ${TIER_BOOST.mnc} WHEN 'service' THEN ${TIER_BOOST.service} ELSE 0 END, 0) AS tier`;
+  const fromJobs = `FROM jobs j LEFT JOIN company_tier t ON t.company_key = lower(btrim(j.company))`;
+  const baseWhere = `j.id = ANY($1::uuid[]) AND ${where}`;
+
+  let jobsSql: string;
+  if (q && !meiliHit) {
+    const { rows: nn } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
+    if (nn[0].n > 0) {
+      const tsq = `websearch_to_tsquery('english', ${next(q)})`;
+      const inlineTsv = `to_tsvector('english', coalesce(j.title, '') || ' ' || coalesce(j.company, '') || ' ' || coalesce(j.location, '') || ' ' || coalesce(array_to_string(j.skills, ' '), ''))`;
+      const nonInClause = `(j.search_tsv @@ ${tsq} OR (j.search_tsv IS NULL AND ${inlineTsv} @@ ${tsq}))`;
+      if (searchCountry === 'IN') {
+        jobsSql = `SELECT ${cols} ${fromJobs} WHERE ${baseWhere} AND j.search_tsv @@ ${tsq}`;
+      } else if (searchCountry) {
+        jobsSql = `SELECT ${cols} ${fromJobs} WHERE ${baseWhere} AND ${nonInClause}`;
+      } else {
+        // Worldwide or open_to: isolate IN (BitmapAnd on search_tsv GIN) from non-IN partitions (search_tsv is NULL).
+        jobsSql = `SELECT ${cols} ${fromJobs} WHERE ${baseWhere} AND j.region = 'IN' AND j.search_tsv @@ ${tsq}
+          UNION ALL
+          SELECT ${cols} ${fromJobs} WHERE ${baseWhere} AND j.region <> 'IN' AND ${nonInClause}`;
+      }
     } else {
-      const { rows } = await pool.query(`SELECT numnode(websearch_to_tsquery('english', $1)) AS n`, [q]);
-      if (rows[0].n > 0) where += ` AND j.search_tsv @@ websearch_to_tsquery('english', ${next(q)})`;
-      else where += ` AND (j.title ILIKE ${next(`%${escapeLike(q)}%`)} OR j.company ILIKE $${params.length})`;
+      const pat = next(`%${escapeLike(q)}%`);
+      jobsSql = `SELECT ${cols} ${fromJobs} WHERE ${baseWhere} AND (j.title ILIKE ${pat} OR j.company ILIKE ${pat})`;
+    }
+  } else {
+    jobsSql = `SELECT ${cols} ${fromJobs} WHERE ${baseWhere}`;
+  }
+
+  const { rows: jobRows } = await pool.query<{ id: string; gk: string; posted_s: number; tier: number }>(jobsSql, params);
+  if (jobRows.length === 0) {
+    return { ids: [], sims: new Map(), has_more: false, total: offset === 0 ? 0 : null };
+  }
+
+  type ScoredJob = { id: string; gk: string; postedS: number; tier: number; est: number | null; sim: number | null; ai: number | null; shown: number };
+  const cmpCommon = (a: ScoredJob, b: ScoredJob) =>
+    (b.est ?? -1) - (a.est ?? -1) ||
+    (a.sim === b.sim ? 0 : a.sim == null ? 1 : b.sim == null ? -1 : b.sim - a.sim) ||
+    (b.postedS - a.postedS) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+  const byGk = new Map<string, ScoredJob>();
+  for (const r of jobRows) {
+    const sc = scoreMap.get(r.id);
+    if (!sc) continue;
+    const cur: ScoredJob = { id: r.id, gk: r.gk, postedS: Number(r.posted_s) || 0, tier: Number(r.tier) || 0, ...sc };
+    const prev = byGk.get(cur.gk);
+    if (!prev || cur.shown > prev.shown || (cur.shown === prev.shown && cmpCommon(cur, prev) < 0)) {
+      byGk.set(cur.gk, cur);
     }
   }
-  const cols = `j.id, ${GROUP_KEY('j.')} AS gk, COALESCE(j.posted_at, j.created_at) AS posted, ${tierSql('j.company')} AS tier`;
-  const rFilter = meiliRef ? ` AND job_id = ANY(${meiliRef}::uuid[])` : '';
-  const sFilter = meiliRef ? ` AND job_id = ANY(${meiliRef}::uuid[])` : '';
-  const jJoin = meiliRef ? '' : `\n       JOIN (SELECT job_id FROM r UNION SELECT job_id FROM s_rows) u ON u.job_id = j.id`;
-  const { rows } = await pool.query(
-    `WITH r AS MATERIALIZED (
-       SELECT job_id, base, score, sim FROM user_rank_scores WHERE user_id = $1 AND version = ${ver}${rFilter}
-     ), s_rows AS MATERIALIZED (
-       SELECT job_id, score FROM user_job_scores WHERE user_id = $1${sFilter}
-     ), j_rows AS MATERIALIZED (
-       SELECT ${cols} FROM jobs j${jJoin}
-       WHERE ${where}
-     ), c AS (
-       SELECT j.id, j.gk, j.posted, j.tier, r.base, r.score AS est, r.sim, s.score AS ai,
-              CASE WHEN s.score IS NOT NULL THEN (CASE WHEN s.score >= ${min} AND s.score > 0 THEN s.score END)
-                   WHEN r.base >= ${bar} AND r.score > 0 THEN r.score END AS shown
-       FROM r JOIN j_rows j ON j.id = r.job_id
-       LEFT JOIN s_rows s ON s.job_id = j.id
-       UNION ALL
-       SELECT j.id, j.gk, j.posted, j.tier, NULL, NULL, NULL, s.score, CASE WHEN s.score >= ${min} AND s.score > 0 THEN s.score END
-       FROM s_rows s JOIN j_rows j ON j.id = s.job_id
-       WHERE NOT EXISTS (SELECT 1 FROM r WHERE r.job_id = j.id)
-     ), best AS (
-       SELECT DISTINCT ON (gk) * FROM c WHERE shown IS NOT NULL${f.ai_only ? ' AND ai IS NOT NULL' : ''}
-       ORDER BY gk, shown DESC, est DESC NULLS LAST, sim DESC NULLS LAST, posted DESC, id
-     )
-     SELECT id, sim, count(*) OVER ()::int AS n FROM best ORDER BY ${f.sort === 'newest' ? 'posted DESC, shown DESC,' : f.sort === 'ai' ? 'ai DESC NULLS LAST, shown DESC,' : `(ai IS NOT NULL) DESC, shown + ${freshnessSql('posted')} + tier DESC, shown DESC,`} est DESC NULLS LAST, sim DESC NULLS LAST, posted DESC, id
-     OFFSET ${next(offset)} LIMIT ${next(limit + 1)}`, params
-  );
-  const page = rows.slice(0, limit);
-  return { ids: page.map((r) => r.id), sims: new Map(page.filter((r) => r.sim != null).map((r) => [r.id, Number(r.sim)])), has_more: rows.length > limit, total: rows.length ? rows[0].n : offset === 0 ? 0 : null };
+
+  const nowS = Date.now() / 1000;
+  const rankScore = (c: ScoredJob) => c.shown + freshnessAdj((nowS - c.postedS) / 86_400) + c.tier;
+  const best = Array.from(byGk.values());
+  best.sort((a, b) => {
+    if (f.sort === 'newest') return (b.postedS - a.postedS) || (b.shown - a.shown) || cmpCommon(a, b);
+    if (f.sort === 'ai') return ((b.ai ?? -1) - (a.ai ?? -1)) || (b.shown - a.shown) || cmpCommon(a, b);
+    return ((b.ai != null ? 1 : 0) - (a.ai != null ? 1 : 0)) || (rankScore(b) - rankScore(a)) || (b.shown - a.shown) || cmpCommon(a, b);
+  });
+
+  const page = best.slice(offset, offset + limit);
+  return {
+    ids: page.map((r) => r.id),
+    sims: new Map(page.filter((r) => r.sim != null).map((r) => [r.id, r.sim!])),
+    has_more: best.length > offset + limit,
+    total: best.length > offset ? best.length : offset === 0 ? 0 : null,
+  };
 }
 
 async function storedCount(userId: string, st: RankState): Promise<number | null> {

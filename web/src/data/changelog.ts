@@ -37,6 +37,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
         category: 'Improved',
         items: [
           'Global job index scaled across regional feeds with faster worldwide and country-level keyword search, total match counts, and query timing.',
+          'Consistently sub-second For you searches across broad single-word queries, comma-separated multi-term queries (such as "Python ,docker"), and international locations.',
           'Compact mobile top bar, search controls, and single-row Jobs / For you / Evaluate / Sort bar so more job cards fit above the fold on phones.',
           'AI-evaluated jobs are ranked first in Best match alongside freshness and company-tier ordering.',
           'Lower credit cost for tailored resumes (2 credits, down from 3), 1 credit per AI chat refinement, and stronger Align fully resume rewrites with automatic LaTeX compile repair.',

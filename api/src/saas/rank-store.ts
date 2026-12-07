@@ -134,13 +134,17 @@ export async function trimStored(q: Queryable, userId: string, version: number, 
 }
 
 /** The hash this profile's rows must carry now, with 'v' when its embedding is current. */
-export async function rankHash(q: Queryable, userId: string, p: Profile): Promise<string> {
+export async function rankHash(q: Queryable, userId: string, p: Profile, depth?: Depth): Promise<string> {
+  const [vecOk, d] = await Promise.all([
+    vectorReady().catch(() => false),
+    depth ? Promise.resolve(depth) : rankDepth(userId),
+  ]);
   let tag = 'n';
-  if (await vectorReady().catch(() => false)) {
+  if (vecOk) {
     const { rows } = await q.query('SELECT profile_hash FROM profile_embeddings WHERE user_id = $1', [userId]);
     if (rows[0]?.profile_hash === profileHash(p)) tag = `v:${rows[0].profile_hash}`;
   }
-  return scoreHash(p, tag, undefined, await rankDepth(userId));
+  return scoreHash(p, tag, undefined, d);
 }
 
 export interface RankState {
@@ -153,18 +157,22 @@ export interface RankState {
   error: string | null;
 }
 
-export async function readRankState(q: Queryable, userId: string): Promise<RankState | null> {
-  const { rows } = await q.query(
-    `SELECT state, version, scanned, total_estimate, started_at, finished_at, error, profile_hash, built_hash FROM user_rank_state WHERE user_id = $1`, [userId]
-  );
+const toRankState = (r: any, depth: Depth): RankState => ({
+  state: r.state, version: r.version, scanned: r.scanned, total_estimate: r.total_estimate, started_at: r.started_at, finished_at: r.finished_at,
+  // Self-host also rebuilds a same-profile list when its jobs changed (src/selfhost/rankFresh.ts): that is a refresh too.
+  depth, error: r.error,
+  refreshing: r.version > 0 && (r.profile_hash !== r.built_hash || (process.env.SELFHOST === '1' && (r.state === 'queued' || r.state === 'building'))),
+});
+
+export async function readRankState(q: Queryable, userId: string, depth?: Depth): Promise<RankState | null> {
+  const [{ rows }, resolvedDepth] = await Promise.all([
+    q.query(
+      `SELECT state, version, scanned, total_estimate, started_at, finished_at, error, profile_hash, built_hash FROM user_rank_state WHERE user_id = $1`, [userId]
+    ),
+    depth ? Promise.resolve(depth) : rankDepth(userId),
+  ]);
   const r = rows[0];
-  if (!r) return null;
-  return {
-    state: r.state, version: r.version, scanned: r.scanned, total_estimate: r.total_estimate, started_at: r.started_at, finished_at: r.finished_at,
-    // Self-host also rebuilds a same-profile list when its jobs changed (src/selfhost/rankFresh.ts): that is a refresh too.
-    depth: await rankDepth(userId), error: r.error,
-    refreshing: r.version > 0 && (r.profile_hash !== r.built_hash || (process.env.SELFHOST === '1' && (r.state === 'queued' || r.state === 'building'))),
-  };
+  return r ? toRankState(r, resolvedDepth) : null;
 }
 
 /**
@@ -174,11 +182,23 @@ export async function readRankState(q: Queryable, userId: string): Promise<RankS
  * per RANK_FORCE_COOLDOWN_S. Also stamps last_seen_at (hourly) so the incremental pass knows who is active.
  */
 export async function ensureRank(userId: string, p: Profile, opts: { force?: boolean } = {}): Promise<RankState> {
-  const hash = await rankHash(pool, userId, p);
+  const depth = await rankDepth(userId);
+  const [hash, curRes] = await Promise.all([
+    rankHash(pool, userId, p, depth),
+    pool.query(
+      `SELECT state, version, scanned, total_estimate, started_at, finished_at, error, profile_hash, built_hash,
+              (last_seen_at IS NULL OR last_seen_at < now() - interval '1 hour') AS stale_seen
+       FROM user_rank_state WHERE user_id = $1`,
+      [userId]
+    ),
+  ]);
+  const cur = curRes.rows[0];
+  if (cur && cur.profile_hash === hash && !opts.force && !cur.stale_seen) {
+    return toRankState(cur, depth);
+  }
   // A changed profile re-queues a build, but never sooner than rankMinGapS after the last one started, and after
   // rankDailyEdits changes in a day, an hour apart. Edits in between fold into the one queued build.
   let gap = 0;
-  const cur = (await pool.query('SELECT profile_hash, version FROM user_rank_state WHERE user_id = $1', [userId])).rows[0];
   if (cur && cur.version > 0 && cur.profile_hash !== hash) {
     const n = await incrementCounter(`${userId}:${new Date().toISOString().slice(0, 10)}`, 86400, 'rank-edits').catch(() => 0);
     gap = n > rankDailyEdits() ? 3600 : rankMinGapS();
@@ -195,8 +215,9 @@ export async function ensureRank(userId: string, p: Profile, opts: { force?: boo
        attempts = CASE WHEN user_rank_state.profile_hash IS DISTINCT FROM EXCLUDED.profile_hash THEN 0 ELSE user_rank_state.attempts END,
        error = CASE WHEN user_rank_state.profile_hash IS DISTINCT FROM EXCLUDED.profile_hash THEN NULL ELSE user_rank_state.error END,
        profile_hash = EXCLUDED.profile_hash,
-       last_seen_at = CASE WHEN user_rank_state.last_seen_at < now() - interval '1 hour' THEN now() ELSE user_rank_state.last_seen_at END
-     RETURNING forced_at, (forced_at IS NULL OR forced_at < now() - make_interval(secs => $4)) AS can_force`,
+       last_seen_at = CASE WHEN user_rank_state.last_seen_at IS NULL OR user_rank_state.last_seen_at < now() - interval '1 hour' THEN now() ELSE user_rank_state.last_seen_at END
+     RETURNING state, version, scanned, total_estimate, started_at, finished_at, error, profile_hash, built_hash,
+               forced_at, (forced_at IS NULL OR forced_at < now() - make_interval(secs => $4)) AS can_force`,
     [userId, hash, debounce, rankForceCooldownS(), gap]
   );
   if (opts.force) {
@@ -204,8 +225,9 @@ export async function ensureRank(userId: string, p: Profile, opts: { force?: boo
     await pool.query(
       `UPDATE user_rank_state SET state = 'queued', run_after = now(), attempts = 0, error = NULL, forced_at = now() WHERE user_id = $1 AND state <> 'building'`, [userId]
     );
+    return (await readRankState(pool, userId, depth))!;
   }
-  return (await readRankState(pool, userId))!;
+  return toRankState(rows[0], depth);
 }
 
 /** The status the web polls (POST/GET /v1/matches/rank-all[/status]); `state` keeps the old idle|running|ready words. */
